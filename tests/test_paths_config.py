@@ -127,7 +127,6 @@ def test_saves_leave_no_temp_files(cm):
 
 # --- database path follows the data folder ----------------------------------
 
-@pytest.mark.xfail(strict=True, reason="DB path stays on the unwritable folder")
 def test_init_db_follows_the_fallback_data_folder(monkeypatch, tmp_path, home):
     """When the data folder cannot be made, get_user_data_dir() falls back to
     ~/.cracked_oura; the database has to go there too, or startup fails."""
