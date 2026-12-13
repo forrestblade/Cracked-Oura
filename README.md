@@ -329,6 +329,11 @@ that date (daemon architecture, environment gotchas, open work).
   scripts) pass, which is also why any program on your computer can use
   the API. Add origins with `CRACKED_OURA_CORS_ORIGINS` (comma-separated)
   if you need to.
+- No GET route changes data, and it has to stay that way: a link or
+  image on another website makes the browser send a GET with no
+  `Origin`, which passes the check (the page still cannot read the
+  answer). `tests/test_local_only.py` pins the list of GET routes and
+  sends every other route a foreign `Origin`.
 - Nothing goes out unless you use the AI analyst. Signing in talks to
   `claude.ai` and `console.anthropic.com`; each question goes to
   `api.anthropic.com`, together with the database schema and the rows the
@@ -351,11 +356,11 @@ Nothing is created until the app starts.
 
 | File | What | Mode on macOS/Linux |
 |---|---|---|
-| the folder itself | | `0700` (owner only). Created that way; an existing default folder with a looser mode is narrowed to `0700` at start. A folder you chose with `CRACKED_OURA_DATA_DIR` that already exists keeps its mode. |
+| the folder itself | | `0700` (owner only). Created that way; an existing default folder with a looser mode is narrowed to `0700` at start. A folder you chose with `CRACKED_OURA_DATA_DIR` that already exists keeps its mode. If the mode cannot be changed, the folder is kept as it is and the log says why. |
 | `oura_database.db` | all health data (SQLite) | your umask, usually `0644`, protected by the folder |
 | `oura_config.json`, `oura_dashboard.json` | settings and dashboard layout | umask, as above |
 | `backend_debug.log` | backend log | umask, as above |
-| `claude_oauth.json` | Claude access and refresh tokens | `0600`, also tightened at start if looser |
+| `claude_oauth.json` | Claude access and refresh tokens | `0600`, also tightened at start if looser; if that fails the app still starts and logs a warning |
 
 **Electron log:** the app also appends a debug log to
 `cracked_oura_electron_debug.log` in your Documents folder (file paths,
