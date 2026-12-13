@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -108,3 +109,99 @@ def test_ring_configuration_has_no_date(db_meta):
                             date(2026, 1, 1), date(2026, 1, 2), db=db_meta)
     assert out == [{"date": None, "value": "2.9.30"}]
 
+
+# --- every path the dashboard field picker offers ----------------------------
+
+# Copy of JSON_HINTS in frontend/src/components/dashboard/DataFieldSelector.tsx:
+# a JSON column listed here is offered as its keys, any other column as itself.
+PICKER_JSON_HINTS = {
+    "sleep": {"contributors": [
+        "deep_sleep", "efficiency", "latency", "rem_sleep", "restfulness",
+        "timing", "total_sleep"]},
+    "readiness": {"contributors": [
+        "activity_balance", "body_temperature", "hrv_balance",
+        "previous_day_activity", "previous_night", "recovery_index",
+        "resting_heart_rate", "sleep_balance"]},
+    "activity": {"contributors": [
+        "meet_daily_targets", "move_every_hour", "recovery_time",
+        "stay_active", "training_frequency", "training_volume"]},
+}
+
+
+def picker_paths():
+    """The paths DataFieldSelector builds from /api/schema."""
+    out = []
+    for domain, fields in routes.get_schema().items():
+        for f in fields:
+            keys = PICKER_JSON_HINTS.get(domain, {}).get(f["name"])
+            if f["is_json"] and keys:
+                out += [f"{domain}.{f['name']}.{k}" for k in keys]
+            else:
+                out.append(f"{domain}.{f['name']}")
+    return out
+
+
+def test_picker_hints_match_the_frontend():
+    src = (Path(__file__).resolve().parents[1] / "frontend" / "src"
+           / "components" / "dashboard" / "DataFieldSelector.tsx").read_text()
+    for keys in (k for d in PICKER_JSON_HINTS.values() for k in d.values()):
+        assert "fields: [" + ", ".join(f"'{k}'" for k in keys) + "]" in src
+
+
+@pytest.fixture
+def client():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sqlalchemy.pool import StaticPool
+
+    from backend.src.database import get_db
+
+    engine = create_engine("sqlite://", poolclass=StaticPool,
+                           connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine)()
+    when = datetime(2026, 1, 1, 22, 0)
+    day = date(2026, 1, 1)
+    # One full row per table: every column gets a value of its type.
+    for model in Base.__subclasses__():
+        row = model()
+        for col in model.__table__.columns:
+            py = col.type.python_type
+            if col.name == "day":
+                val = day
+            elif py is datetime:
+                val = when
+            elif py is date:
+                val = day
+            elif py is bool:
+                val = True
+            elif py in (int, float):
+                val = py(1)
+            elif col.name == "type":
+                val = "long_sleep"  # sleep_session keeps only main sleeps
+            elif py is str:
+                val = "x"
+            else:  # JSON
+                val = {"deep_sleep": 1, "activity_balance": 1,
+                       "meet_daily_targets": 1, "items": [1, 2],
+                       "interval": 300}
+            setattr(row, col.name, val)
+        session.add(row)
+    session.commit()
+
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[get_db] = lambda: session
+    yield TestClient(app)
+    session.close()
+
+
+@pytest.mark.parametrize("dates", [{}, {"start_date": "2026-01-01",
+                                        "end_date": "2026-01-01"}])
+def test_every_picker_path_is_served(client, dates):
+    failed = {}
+    for path in picker_paths():
+        r = client.get("/api/query", params={"path": path, **dates})
+        if r.status_code != 200 or len(r.json()) != 1:
+            failed[path] = (r.status_code, r.text[:120])
+    assert not failed, "\n".join(f"{p}: {r}" for p, r in failed.items())
