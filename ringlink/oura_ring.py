@@ -26,6 +26,8 @@ import time
 from pathlib import Path
 from queue import Queue, Empty
 
+from private_file import write_private
+
 HERE = Path(__file__).resolve().parent
 KEY_FILE = HERE / "oura_key.hex"
 EVENTS_FILE = HERE / "events.jsonl"
@@ -355,7 +357,7 @@ class OuraRing(BLEDriverObserver, BLEAdapterObserver):
         try:
             ks = self.adapter.db_conns[self.conn]._keyset
             ek = ks.keys_peer.enc_key
-            BOND_FILE.write_text(json.dumps({
+            write_private(BOND_FILE, json.dumps({
                 "ediv": ek.master_id.ediv,
                 "rand": list(ek.master_id.rand),
                 "ltk": list(ek.enc_info.ltk),
@@ -736,7 +738,7 @@ def main():
                          "Delete it only if the ring was factory-reset again.")
             key = secrets.token_bytes(16)
             ring.set_auth_key(key)
-            KEY_FILE.write_text(key.hex() + "\n")
+            write_private(KEY_FILE, key.hex() + "\n")
             print(f"auth key installed and saved to {KEY_FILE}")
             ring.authenticate(key)
             print("authentication verified")
