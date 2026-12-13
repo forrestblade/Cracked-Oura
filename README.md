@@ -297,6 +297,15 @@ cat .daemon.lock                                    # daemon PID
 touch soft_reset.request                            # clean ring reboot via the connected daemon
 ```
 
+Only one one-shot sync runs at a time. A run holds an OS file lock on
+`ringlink/.sync.flock` (flock on macOS and Linux, `msvcrt.locking` on
+Windows) until it exits; the OS releases it if the run crashes or is
+killed, so a dead run never blocks the next one, and two runs that start
+together cannot both get it. A run that hangs keeps the lock until you end
+it; after 4 minutes without a status update the indicator turns to an
+error that says so ("no heartbeat"). Older versions left a `.sync.lock`
+folder, which can be deleted.
+
 Working notes live in `docs/notes/`: `ringlink-HANDOFF.md` is the
 engineering log (protocol notes, failure modes, gotchas) and
 `SESSION-HANDOFF-2026-07-21.md` is a snapshot of the operational state on
@@ -405,7 +414,8 @@ npm run test:unit
 
 The Python suite (`tests/`, about a minute) covers BLE framing and
 decoders, time resolution, the CSV export, ingestion into SQLite,
-`sync_ring.py`'s status, locks and error reporting, the daemon lock, the
+`sync_ring.py`'s status, locks and error reporting (with real processes
+racing for the sync lock), the daemon lock, the
 API (`/api/ring/*`, `/api/query`, the ZIP upload, CORS and the
 Origin/Host check), the analyst's tool-call reports, the Claude token
 file, and the data-folder and config handling. `mypy` checks
