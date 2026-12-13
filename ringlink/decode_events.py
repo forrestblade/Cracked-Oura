@@ -512,9 +512,11 @@ BACKEND_PYTHON_ENV = "CRACKED_OURA_PYTHON"
 
 def backend_python() -> Path | None:
     """Interpreter with the backend's requirements: CRACKED_OURA_PYTHON, then
-    backend/venv's own python for this OS, then the running interpreter."""
+    backend/venv's own python for this OS, else None. Never the running
+    interpreter: this runs in ringlink's venv, which has no pandas or
+    SQLAlchemy, so the ingest would only fail later with an import error."""
     from pyexe import venv_python
-    return venv_python(BACKEND_VENV, BACKEND_PYTHON_ENV)
+    return venv_python(BACKEND_VENV, BACKEND_PYTHON_ENV, fallback=False)
 
 
 def cmd_ingest():

@@ -34,8 +34,19 @@ def test_backend_python_native_venv(no_override):
     assert de.backend_python() == exe
 
 
-def test_backend_python_falls_back_to_running(no_override):
-    assert de.backend_python() == Path(sys.executable)
+def test_backend_python_does_not_fall_back_to_running(no_override):
+    assert de.backend_python() is None
+
+
+def test_ingest_without_backend_python_exits_clearly(no_override, monkeypatch):
+    ran = []
+    monkeypatch.setattr(de.subprocess, "run", lambda *a, **k: ran.append(a))
+    with pytest.raises(SystemExit) as e:
+        de.cmd_ingest()
+    msg = str(e.value)
+    assert "backend python not found" in msg
+    assert "CRACKED_OURA_PYTHON" in msg and str(no_override) in msg
+    assert ran == []
 
 
 def test_ingest_missing_override_exits(no_override, monkeypatch, tmp_path):
@@ -47,8 +58,9 @@ def test_ingest_missing_override_exits(no_override, monkeypatch, tmp_path):
 
 def test_ingest_runs_resolved_python_end_to_end(exported, no_override,  # noqa: F811
                                                 monkeypatch, tmp_path, capsys):
-    """Real subprocess: the running interpreter (no venv) ingests the export
-    into a database in a temp data folder."""
+    """Real subprocess: the interpreter named by CRACKED_OURA_PYTHON (here
+    the test's own) ingests the export into a database in a temp folder."""
+    monkeypatch.setenv("CRACKED_OURA_PYTHON", sys.executable)
     data = tmp_path / "data"
     monkeypatch.setenv("CRACKED_OURA_DATA_DIR", str(data))
     de.cmd_ingest()

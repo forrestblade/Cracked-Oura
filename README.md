@@ -143,11 +143,14 @@ Notes:
   `CRACKED_OURA_DATA_DIR` to use another folder. Nothing is created until the
   app starts; importing the backend writes nothing.
 - Python interpreters are found per OS: `<venv>/Scripts/python.exe` on
-  Windows, `<venv>/bin/python` elsewhere, else the running interpreter
-  (`backend/src/pyexe.py`, `ringlink/pyexe.py`). Overrides:
-  `RINGLINK_PYTHON` for the "Sync now" button (default `ringlink/venv310`),
-  `CRACKED_OURA_PYTHON` for `decode_events.py ingest` and the Electron dev
-  backend (default `backend/venv`). The Quick start below shows the Windows
+  Windows, `<venv>/bin/python` elsewhere (`backend/src/pyexe.py`,
+  `ringlink/pyexe.py`). Overrides: `RINGLINK_PYTHON` for the "Sync now"
+  button (default `ringlink/venv310`), `CRACKED_OURA_PYTHON` for
+  `decode_events.py ingest` and the Electron dev backend (default
+  `backend/venv`). Without `venv310` or `RINGLINK_PYTHON` the app shows no
+  ring indicator and no Sync button; without the backend venv or
+  `CRACKED_OURA_PYTHON` the ingest stops with a message. Only the Electron
+  dev backend falls back to `python3` (`python` on Windows) on PATH. The Quick start below shows the Windows
   layout; on macOS and Linux use `./venv310/bin/python`.
 - The shell helpers (`sync_dashboard.sh`, `flash_dongle.sh`,
   `install_*task.sh`) and the USB dongle reset stay Windows-only; elsewhere a
