@@ -153,8 +153,13 @@ Notes:
   `install_*task.sh`) and the USB dongle reset stay Windows-only; elsewhere a
   wedged dongle has to be replugged by hand.
 - Tests: `pip install -r backend/requirements.txt && pytest` from the repo
-  root (Python 3.13), and `npm run test:electron` in `frontend/`. CI runs
-  them plus the frontend type-check and build
+  root (Python 3.13), and `npm run test:electron` in `frontend/`. The suite
+  needs no ring, dongle or login: it covers BLE framing and decoders, time
+  resolution, the CSV export, ingestion into SQLite, `sync_ring.py`'s status,
+  locks and error reporting, the daemon lock, `/api/ring/*` and `sync.log`,
+  and the data-folder and config handling. The BLE session itself
+  (`oura_ring.py`, `ring_daemon.py`'s connected loop) is not covered. CI runs
+  the Python tests on Linux and macOS plus the frontend type-check and build
   (`.github/workflows/ci.yml`).
 
 ## Quick start
