@@ -3,7 +3,6 @@ success and failure. The BLE session is replaced by a stub, so no ring,
 dongle or key is needed."""
 from __future__ import annotations
 
-import json
 import os
 import time
 

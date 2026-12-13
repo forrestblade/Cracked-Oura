@@ -2,11 +2,9 @@
 write Oura export files into SQLite. Uses an in-memory database."""
 from __future__ import annotations
 
-import json
 import zipfile
 from datetime import date, datetime
 
-import pandas as pd
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
