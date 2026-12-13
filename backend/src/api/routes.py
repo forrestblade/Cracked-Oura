@@ -12,7 +12,7 @@ from datetime import date, datetime
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from sqlalchemy import select, func
+from sqlalchemy import JSON, select, func
 
 # Constants and Configuration
 from ..config import config_manager
@@ -276,6 +276,11 @@ def query_data(
 
         # Construct Value Expression
         if json_key:
+            if not isinstance(model.__table__.columns[field].type, JSON):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{domain}.{field} holds no JSON, so it has no key {json_key}",
+                )
             # Extract value from JSON column
             value_expr = func.json_extract(column, f"$.{json_key}")
         else:

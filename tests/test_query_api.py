@@ -67,6 +67,15 @@ def test_unknown_domain_and_field(db):
     assert e.value.status_code == 400
 
 
+
+@pytest.mark.parametrize("path", ["sleep.recommendation.x", "sleep.score.x"])
+def test_json_key_on_a_plain_column_is_a_bad_request(db, path):
+    # The widget editor accepts typed paths; a key under a column that holds
+    # no JSON is the caller's mistake (it was a 500 for text columns).
+    with pytest.raises(HTTPException) as e:
+        routes.query_data(path, None, None, db=db)
+    assert e.value.status_code == 400
+
 # --- domains without a `day` column ------------------------------------------
 
 @pytest.fixture
