@@ -29,17 +29,6 @@ export interface WidgetInstance {
     config: WidgetConfig;
 }
 
-export interface DashboardRow {
-    id: string;
-    widgets: WidgetInstance[];
-}
-
-export interface DashboardConfig {
-    id: string;
-    title: string;
-    rows: DashboardRow[];
-}
-
 export interface Dashboard {
     id: string;
     name: string;
