@@ -163,9 +163,9 @@ class OuraParser(IngestionBase):
             "ringbatterylevel.csv": self.common_processor.process_ring_battery,
         }
 
-        for filename, func in common_map.items():
+        for filename, process_df in common_map.items():
             fpath = os.path.join(dir_path, filename)
             if os.path.exists(fpath):
                 df = self._read_csv_robust(fpath)
                 if df is not None and not df.empty:
-                    func(df)
+                    process_df(df)
