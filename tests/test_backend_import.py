@@ -27,7 +27,7 @@ def test_startup_creates_the_data_folder(tmp_path):
     data = tmp_path / "data"
     run("from fastapi.testclient import TestClient\n"
         "import backend.src.api.main as m\n"
-        "with TestClient(m.app) as c:\n"
+        "with TestClient(m.app, base_url='http://127.0.0.1:8000') as c:\n"
         "    assert c.get('/api/ring/status').status_code == 200\n",
         {"CRACKED_OURA_DATA_DIR": str(data)})
     assert {p.name for p in data.iterdir()} == {

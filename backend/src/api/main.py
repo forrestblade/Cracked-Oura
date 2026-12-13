@@ -5,6 +5,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
+from starlette.responses import PlainTextResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from backend.src.api.routes import router
 from backend.src.api.ring import ring_router
@@ -87,6 +90,54 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# CORS only stops other pages from reading answers; the browser still sends
+# their requests. A form or fetch on any website could POST here (sign out of
+# Claude, upload a ZIP), and a DNS-rebinding page reaches 127.0.0.1 under its
+# own host name, which makes it same-origin and lets it read everything. So
+# every request is checked before it reaches a route:
+# - an Origin header, when present, must be one of allowed_origins();
+#   no Origin at all (packaged app from file://, curl, scripts) is fine;
+# - the Host header must name this machine on the app's port.
+APP_PORT = 8000
+APP_HOSTS = {f"localhost:{APP_PORT}", f"127.0.0.1:{APP_PORT}",
+             f"[::1]:{APP_PORT}"}
+
+
+def request_refusal(origin: str | None, host: str | None) -> str | None:
+    """Why a request must be refused, or None if it may pass."""
+    if origin is not None and origin.lower() not in {
+            o.lower() for o in allowed_origins()}:
+        return "origin not allowed"
+    if host is None or host.lower() not in APP_HOSTS:
+        return "host not allowed"
+    return None
+
+
+class LocalOnlyMiddleware:
+    """Refuse with 403 what request_refusal() names, before any route runs."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive,
+                       send: Send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            headers = Headers(scope=scope)
+            reason = request_refusal(headers.get("origin"),
+                                     headers.get("host"))
+            if reason is not None:
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 1008})
+                    return
+                response = PlainTextResponse(reason, status_code=403)
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+# Added last, so it runs first: a refused preflight never reaches CORS.
+app.add_middleware(LocalOnlyMiddleware)
+
 # Include routers
 app.include_router(router)
 app.include_router(ring_router)
@@ -110,7 +161,7 @@ if __name__ == "__main__":
     if getattr(sys, "frozen", False):
         try:
             # Production (Frozen)
-            uvicorn.run(app, host="127.0.0.1", port=8000, reload=False)
+            uvicorn.run(app, host="127.0.0.1", port=APP_PORT, reload=False)
         except Exception as e:
             # Emergency logging if startup fails
             import traceback
@@ -128,5 +179,5 @@ if __name__ == "__main__":
         # orphans workers that keep serving stale code on :8000
         # (see docs/notes/SESSION-HANDOFF-2026-07-21.md, gotcha #1).
         uvicorn.run(
-            "backend.src.api.main:app", host="127.0.0.1", port=8000, reload=False
+            "backend.src.api.main:app", host="127.0.0.1", port=APP_PORT, reload=False
         )

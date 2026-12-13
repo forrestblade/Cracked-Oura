@@ -308,10 +308,17 @@ that date (daemon architecture, environment gotchas, open work).
   not reachable from other machines on your network. It has no login, so
   any program or user on your own computer can read it.
 - The Vite dev server (`npm run dev`) listens on `localhost:5173` only.
-- The API answers browser requests only from the app's own pages
-  (`localhost`/`127.0.0.1` on ports 5173 and 8000), so a website open in
-  your browser cannot read your data through it. Add origins with
-  `CRACKED_OURA_CORS_ORIGINS` (comma-separated) if you need to.
+- A browser can reach `127.0.0.1` from any website, so the backend checks
+  every request before it runs: a request that carries an `Origin` header
+  must come from the app's own pages (`localhost`/`127.0.0.1` on ports
+  5173 and 8000), and the `Host` header must be `localhost`, `127.0.0.1`
+  or `[::1]` on port 8000. Anything else gets 403, so another website can
+  neither read your data nor make the backend act (sign you out of
+  Claude, upload a ZIP), and a DNS-rebinding page is refused by its host
+  name. Requests with no `Origin` (the packaged app, `curl`, the ringlink
+  scripts) pass, which is also why any program on your computer can use
+  the API. Add origins with `CRACKED_OURA_CORS_ORIGINS` (comma-separated)
+  if you need to.
 - Nothing goes out unless you use the AI analyst. Signing in talks to
   `claude.ai` and `console.anthropic.com`; each question goes to
   `api.anthropic.com`, together with the database schema and the rows the

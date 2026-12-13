@@ -7,7 +7,8 @@ from fastapi.testclient import TestClient
 from backend.src.api import main
 
 # No `with`: the lifespan (logging, config, database) is not needed here.
-client = TestClient(main.app)
+# The base URL sets the Host header the app accepts (see test_local_only.py).
+client = TestClient(main.app, base_url="http://127.0.0.1:8000")
 
 OWN = ["http://localhost:5173", "http://127.0.0.1:5173",
        "http://localhost:8000", "http://127.0.0.1:8000"]
@@ -23,8 +24,9 @@ def test_own_origin_may_read(origin):
 
 
 @pytest.mark.parametrize("origin", FOREIGN)
-def test_foreign_origin_gets_no_cors_header(origin):
+def test_foreign_origin_is_refused_with_no_cors_header(origin):
     r = client.get("/api/ring/status", headers={"Origin": origin})
+    assert r.status_code == 403
     assert "access-control-allow-origin" not in r.headers
 
 
@@ -46,7 +48,7 @@ def test_foreign_origin_preflight_is_refused(origin):
         "Access-Control-Request-Method": "POST",
         "Access-Control-Request-Headers": "content-type",
     })
-    assert r.status_code == 400
+    assert r.status_code == 403
     assert "access-control-allow-origin" not in r.headers
 
 
