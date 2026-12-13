@@ -205,7 +205,7 @@ class IngestionBase:
             return None
         try:
             return float(val)
-        except ValueError:
+        except (ValueError, TypeError):
             return None
 
     def _parse_int(self, val):
@@ -214,7 +214,7 @@ class IngestionBase:
         try:
             # Handle "100.0" strings as 100
             return int(float(val))
-        except ValueError:
+        except (ValueError, TypeError, OverflowError):
             return None
 
     def _parse_sequence_to_timestamped_list(

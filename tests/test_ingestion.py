@@ -83,7 +83,7 @@ def test_read_right_aligns_dailyactivity_rows_missing_leading_columns(base, tmp_
 
 @pytest.mark.parametrize("val, expected", [
     ("12", 12), ("100.0", 100), ("", None), (None, None), ("abc", None),
-    ("nan", None),
+    ("nan", None), ("inf", None), ("-1e400", None), ([1], None),
 ])
 def test_parse_int(base, val, expected):
     assert base._parse_int(val) == expected
@@ -91,6 +91,7 @@ def test_parse_int(base, val, expected):
 
 @pytest.mark.parametrize("val, expected", [
     ("36.6", 36.6), ("", None), (None, None), ("abc", None), ("7", 7.0),
+    ([1], None),
 ])
 def test_parse_float(base, val, expected):
     assert base._parse_float(val) == expected
