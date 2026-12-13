@@ -1,0 +1,3 @@
+# ringlink/nrf310: nrfutil, used once by flash_dongle.sh to put Nordic's
+# connectivity firmware on the nRF52840 dongle. Python 3.10.
+nrfutil==6.1.7
