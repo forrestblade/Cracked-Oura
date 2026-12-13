@@ -127,6 +127,7 @@ T = datetime(2026, 1, 1, 22, 0)
     ("['a', 'b']", ["a", "b"]),
     ("1.0, 2.0", [1.0, 2.0]),
     ({"items": [9]}, [9]),
+    ([7, 8], [7, 8]),
     (3, [3]),
 ])
 def test_sequence_formats(base, val, values):

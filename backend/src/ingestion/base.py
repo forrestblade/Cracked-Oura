@@ -224,7 +224,8 @@ class IngestionBase:
         Robustly parses various sequence formats (JSON, AST, comma-separated)
         into a uniform list of timestamped objects for the frontend.
         """
-        if pd.isna(val) or val == "":
+        # pd.isna on a list returns an array, so check containers first
+        if not isinstance(val, (dict, list)) and (pd.isna(val) or val == ""):
             return None
 
         if isinstance(val, (int, float)):
