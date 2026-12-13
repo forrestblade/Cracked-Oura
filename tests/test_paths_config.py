@@ -123,3 +123,42 @@ def test_saves_leave_no_temp_files(cm):
     assert sorted(p.name for p in Path(cm.data_dir).iterdir()) == [
         "oura_config.json", "oura_dashboard.json"]
     assert read(cm.config_path)["n"] == 2
+
+
+# --- database path follows the data folder ----------------------------------
+
+@pytest.mark.xfail(strict=True, reason="DB path stays on the unwritable folder")
+def test_init_db_follows_the_fallback_data_folder(monkeypatch, tmp_path, home):
+    """When the data folder cannot be made, get_user_data_dir() falls back to
+    ~/.cracked_oura; the database has to go there too, or startup fails."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from backend.src import database
+
+    monkeypatch.setenv("HOME", str(home))  # the crash report goes to ~/Documents
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    blocked = blocker / "data"
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(blocked))
+    # The module as it is right after import with that setting.
+    db_path = str(blocked / "oura_database.db")
+    engine = create_engine(f"sqlite:///{db_path}")
+    monkeypatch.setattr(database, "BASE_DIR", blocked)
+    monkeypatch.setattr(database, "DB_PATH", db_path)
+    monkeypatch.setattr(database, "DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setattr(database, "engine", engine)
+    monkeypatch.setattr(database, "SessionLocal", sessionmaker(bind=engine))
+
+    try:
+        database.init_db()
+        fallback = home / ".cracked_oura"
+        assert Path(database.DB_PATH) == fallback / "oura_database.db"
+        assert Path(database.DB_PATH).is_file()
+        s = database.SessionLocal()
+        try:
+            assert Path(s.get_bind().url.database) == Path(database.DB_PATH)
+        finally:
+            s.close()
+    finally:
+        database.engine.dispose()
+        engine.dispose()
