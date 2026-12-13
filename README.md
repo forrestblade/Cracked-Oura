@@ -6,6 +6,25 @@
 
 ---
 
+## What it is
+
+A desktop app that shows the data from your own Oura Ring 4 without Oura's
+app, account or cloud. A small Python program talks to the ring over
+Bluetooth through a USB dongle, decodes what the ring has stored, and loads
+it into a SQLite database on your computer. An Electron window (React
+frontend, FastAPI backend on `127.0.0.1:8000`) draws the dashboard. An
+optional chat analyst can answer questions about the data using your Claude
+subscription.
+
+Three parts, which you can set up separately:
+
+- **Dashboard** (`frontend/` + `backend/`): runs on Windows, macOS and Linux.
+  Without a ring you can still load an Oura cloud export ZIP.
+- **Ring link** (`ringlink/`): needs an nRF52840 dongle and, today, Windows.
+- **Tests**: run anywhere, need no ring, dongle or login.
+
+Licence: not yet chosen (see [Licensing](#licensing--disclaimer)).
+
 This is **not** a plain fork of Cracked-Oura. It is a new project that combines
 **three open-source codebases plus substantial original work** into one fully
 local pipeline:
@@ -90,7 +109,8 @@ Full credits and licensing details: **[ATTRIBUTION.md](ATTRIBUTION.md)** and
   login/export scraper is gone (`automation.py`, `/api/automation/*`, the
   scheduled cloud-sync worker, and the login/OTP settings UI). The ring is
   the data source; the only cloud-adjacent path left is the optional manual
-  ZIP import for historical exports.
+  ZIP import for historical exports (`POST /api/ingest/zip`, see
+  [Run](#run)).
 - **Empirical Gen-4 findings** (not documented anywhere else we found):
   - The ring accepts a new auth key (`24 10 <key>`) **only on the very first
     connection after a factory reset**; any earlier connection — even a
@@ -166,26 +186,110 @@ Notes:
   the Python tests on Linux and macOS plus the frontend type-check and build
   (`.github/workflows/ci.yml`).
 
-## Quick start
+## Set up
+
+You need:
+
+- Git, and Node.js 22 or newer with npm (CI uses 22).
+- Python 3.13 for the backend.
+- For the ring link only: Windows with Git Bash, Python 3.10 (the dongle
+  driver, `pc-ble-driver-py` 0.17.0, has no wheels for newer Pythons), and
+  the hardware above.
+
+All commands run from the repo root unless they say otherwise. The
+macOS/Linux form comes first; on Windows use `backend/venv/Scripts/python.exe`
+where it says `backend/venv/bin/python`.
+
+### 1. Backend (Python 3.13)
+
+The Electron app looks for exactly `backend/venv`.
 
 ```bash
-# 0. One-time: flash the dongle (press its RESET button first → red LED pulse)
-cd ringlink && ./flash_dongle.sh
-
-# 1. One-time: pair with a freshly factory-reset ring.
-#    CRITICAL: pairing must be the FIRST connection after the reset completes.
-./venv310/Scripts/python.exe oura_ring.py pair     # writes oura_key.hex — back it up, never commit it
-
-# 2. Start the persistent daemon (or install the watchdog task that keeps it alive)
-./sync_dashboard.sh                                 # starts ring_daemon.py (PID lock, idempotent)
-./install_task.sh                                   # registers Scheduled Task "RingLocalSync" (15-min watchdog)
-
-# 3. Run the dashboard (vite + electron; electron spawns the FastAPI backend on :8000)
-cd .. && ./start_dashboard.sh
+python3.13 -m venv backend/venv          # Windows: py -3.13 -m venv backend/venv
+backend/venv/bin/python -m pip install -r backend/requirements.txt
 ```
 
-Data lands in `%APPDATA%/CrackedOura/oura_database.db`. The dashboard's ring
+### 2. Frontend
+
+```bash
+cd frontend
+npm ci
+cd ..
+```
+
+On Windows, first point npm at Git Bash, since the npm scripts use POSIX
+shell syntax (see [Platform](#platform)).
+
+### 3. Ring link (Windows, optional)
+
+Skip this if you only want to look at an imported Oura export.
+
+```bash
+cd ringlink
+py -3.10 -m venv venv310
+./venv310/Scripts/python.exe -m pip install -r requirements.txt
+
+# Only for flashing the dongle (once): nrfutil in its own venv, and the
+# firmware package copied out of the pc-ble-driver-py wheel.
+py -3.10 -m venv nrf310
+./nrf310/Scripts/python.exe -m pip install -r requirements-flash.txt
+mkdir -p firmware
+cp venv310/Lib/site-packages/pc_ble_driver_py/hex/sd_api_v5/connectivity_4.1.4_usb_with_s132_5.1.0_dfu_pkg.zip firmware/
+```
+
+## Run
+
+### The dashboard
+
+```bash
+./start_dashboard.sh
+```
+
+This runs `npm run dev` in `frontend/`: Vite serves the UI on
+`localhost:5173`, Electron opens a window on it and starts the backend
+(`backend/venv`'s Python, `uvicorn` on `127.0.0.1:8000`). Close the window
+to stop. The first start creates the data folder (see
+[Where your data is kept](#where-your-data-is-kept)).
+
+Without a ring, load the ZIP from Oura's own data export while the app is
+running. The Settings screen has no import button (it was removed), so use
+the API:
+
+```bash
+curl -F file=@/path/to/oura-export.zip http://127.0.0.1:8000/api/ingest/zip
+```
+
+To run the backend alone, without Electron:
+
+```bash
+backend/venv/bin/python -m backend.src.api.main     # API on http://127.0.0.1:8000
+```
+
+If `frontend/dist` exists (`cd frontend && npx vite build`), the same server
+also serves the dashboard at `http://127.0.0.1:8000/` in a browser.
+
+### The ring link (Windows)
+
+```bash
+cd ringlink
+
+# 0. Once: flash the dongle. Press its RESET button first (red LED pulses).
+./flash_dongle.sh
+
+# 1. Once: pair with a freshly factory-reset ring.
+#    Pairing must be the FIRST connection after the reset completes.
+./venv310/Scripts/python.exe oura_ring.py pair     # writes oura_key.hex; back it up, never commit it
+
+# 2. Start the persistent daemon, and optionally the watchdog task that keeps it alive
+./sync_dashboard.sh                                 # starts ring_daemon.py (PID lock, idempotent)
+./install_task.sh                                   # Scheduled Task "RingLocalSync", every 15 min
+```
+
+The daemon drains the ring every 20 s and loads new data into the database
+every 5 min, using `backend/venv` for the load. The dashboard's ring
 indicator shows sync freshness and battery, with a "Sync now" button.
+Edit `ringlink/profile.json` (age, weight, height, sleep need) after the
+first run; the scores use it.
 
 ### Useful ringlink commands
 
