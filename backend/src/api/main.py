@@ -9,24 +9,42 @@ from fastapi.staticfiles import StaticFiles
 from backend.src.api.routes import router
 from backend.src.api.ring import ring_router
 from backend.src.api.claude import claude_router
+from backend.src.config import config_manager
 from backend.src.database import init_db
 from backend.src.paths import get_user_data_dir
 
-# Configure logging
-log_dir = get_user_data_dir()
-log_file = os.path.join(log_dir, "backend_debug.log")
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[logging.FileHandler(log_file), logging.StreamHandler()],
-)
 logger = logging.getLogger("API")
-logger.info(f"API Starting... Logging to {log_file}")
+LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+
+
+def setup_logging() -> str:
+    """Creates the data folder and sends root logging to backend_debug.log
+    there as well as the console. Runs at app start, not at import, so that
+    importing the backend (tests, scripts, PyInstaller analysis) creates no
+    files. Safe to call more than once."""
+    log_file = os.path.join(get_user_data_dir(), "backend_debug.log")
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    if not any(
+        isinstance(h, logging.FileHandler)
+        and os.path.abspath(h.baseFilename) == os.path.abspath(log_file)
+        for h in root.handlers
+    ):
+        handler = logging.FileHandler(log_file)
+        handler.setFormatter(logging.Formatter(LOG_FORMAT))
+        root.addHandler(handler)
+    if not any(type(h) is logging.StreamHandler for h in root.handlers):
+        stream = logging.StreamHandler()
+        stream.setFormatter(logging.Formatter(LOG_FORMAT))
+        root.addHandler(stream)
+    logger.info(f"API Starting... Logging to {log_file}")
+    return log_file
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    setup_logging()
+    config_manager.ensure()
     init_db()
     yield
 

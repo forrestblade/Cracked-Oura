@@ -5,28 +5,40 @@ from pathlib import Path
 
 logger = logging.getLogger("Paths")
 
+APP_NAME = "CrackedOura"
+# Set this to put all app data (database, config, logs, tokens) somewhere
+# else, e.g. a temp folder in tests.
+DATA_DIR_ENV = "CRACKED_OURA_DATA_DIR"
 
-def get_user_data_dir() -> Path:
+
+def user_data_dir() -> Path:
     """
-    Returns the platform-specific user data directory for the application.
+    Returns the platform-specific user data directory without creating it.
+    - $CRACKED_OURA_DATA_DIR when set
     - Windows: %APPDATA%/CrackedOura
     - macOS: ~/Library/Application Support/CrackedOura
     - Linux: ~/.local/share/CrackedOura
     """
-    app_name = "CrackedOura"
-
+    override = os.getenv(DATA_DIR_ENV)
+    if override:
+        return Path(override)
     if sys.platform == "win32":
-        path = Path(os.getenv("APPDATA")) / app_name
-    elif sys.platform == "darwin":
-        path = Path.home() / "Library" / "Application Support" / app_name
-    else:
-        # Linux / Fallback
-        path = Path.home() / ".local" / "share" / app_name
+        return Path(os.getenv("APPDATA")) / APP_NAME
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / APP_NAME
+    # Linux / Fallback
+    return Path.home() / ".local" / "share" / APP_NAME
 
-    # Ensure the directory exists
+
+def get_user_data_dir() -> Path:
+    """
+    Returns the user data directory, creating it if needed. Call this at
+    runtime (app startup, before a write), never at import time.
+    """
+    path = user_data_dir()
+
     try:
-        if not path.exists():
-            path.mkdir(parents=True, exist_ok=True)
+        path.mkdir(parents=True, exist_ok=True)
     except Exception as e:
         # Fallback to home/cracked_oura just in case
         fallback = Path.home() / ".cracked_oura"

@@ -1,13 +1,12 @@
 import os
 import logging
-import sys
 import traceback
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from .models import Base
-from .paths import get_user_data_dir
+from .paths import get_user_data_dir, user_data_dir
 
 # Configure Logger
 logging.basicConfig(level=logging.INFO)
@@ -15,25 +14,10 @@ logger = logging.getLogger("Database")
 
 # --- Configuration ---
 
-try:
-    # Use user data directory for database
-    BASE_DIR = get_user_data_dir()
-    DB_PATH = os.path.join(BASE_DIR, "oura_database.db")
-    DATABASE_URL = f"sqlite:///{DB_PATH}"
-
-    # Verify we can write to this directory
-    test_file = os.path.join(BASE_DIR, "write_test.tmp")
-    with open(test_file, "w", encoding="utf-8") as f:
-        f.write("test")
-    os.remove(test_file)
-
-except Exception as e:
-    # CRITICAL: Write crash report to Documents
-    crash_file = os.path.expanduser("~/Documents/cracked_oura_backend_crash.txt")
-    with open(crash_file, "w", encoding="utf-8") as f:
-        f.write(f"Database Config CRASH: {e}\n")
-        f.write(traceback.format_exc())
-    sys.exit(1)
+# Path only: nothing is created at import time. init_db() creates the folder.
+BASE_DIR = user_data_dir()
+DB_PATH = os.path.join(BASE_DIR, "oura_database.db")
+DATABASE_URL = f"sqlite:///{DB_PATH}"
 
 # --- SQLAlchemy Setup ---
 
@@ -58,6 +42,21 @@ def init_db():
     Initializes the database schema.
     Creates all tables defined in `models.py` if they do not already exist.
     """
+    try:
+        # Create the data folder and verify we can write to it
+        get_user_data_dir()
+        test_file = os.path.join(BASE_DIR, "write_test.tmp")
+        with open(test_file, "w", encoding="utf-8") as f:
+            f.write("test")
+        os.remove(test_file)
+    except Exception as e:
+        # CRITICAL: Write crash report to Documents
+        crash_file = os.path.expanduser("~/Documents/cracked_oura_backend_crash.txt")
+        with open(crash_file, "w", encoding="utf-8") as f:
+            f.write(f"Database Config CRASH: {e}\n")
+            f.write(traceback.format_exc())
+        raise
+
     try:
         Base.metadata.create_all(bind=engine)
         logger.info(f"Database initialized at {DB_PATH}")

@@ -26,7 +26,7 @@ from urllib.parse import urlencode
 
 import requests
 
-from .paths import get_user_data_dir
+from .paths import user_data_dir
 
 logger = logging.getLogger("ClaudeAuth")
 
@@ -37,7 +37,7 @@ TOKEN_URL = "https://console.anthropic.com/v1/oauth/token"
 REDIRECT_URI = "https://console.anthropic.com/oauth/code/callback"
 SCOPES = "org:create_api_key user:profile user:inference"
 
-TOKEN_FILE = Path(get_user_data_dir()) / "claude_oauth.json"
+TOKEN_FILE = Path(user_data_dir()) / "claude_oauth.json"
 _pending_verifier: str | None = None
 
 
@@ -47,6 +47,7 @@ def _save_tokens(data: dict):
         "refresh_token": data.get("refresh_token"),
         "expires_at": time.time() + int(data.get("expires_in", 3600)) - 60,
     }
+    TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = TOKEN_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload))
     os.replace(tmp, TOKEN_FILE)
