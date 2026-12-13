@@ -1,0 +1,125 @@
+"""backend/src/paths.py and config.py: where app data goes and how the
+config files are created, merged and updated."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from backend.src import paths
+from backend.src.config import ConfigManager
+
+
+@pytest.fixture
+def no_override(monkeypatch):
+    monkeypatch.delenv(paths.DATA_DIR_ENV, raising=False)
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    h = tmp_path / "home"
+    h.mkdir()
+    monkeypatch.setattr(paths.Path, "home", classmethod(lambda cls: h))
+    return h
+
+
+# --- user_data_dir -----------------------------------------------------------
+
+def test_env_override_wins(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "x"))
+    assert paths.user_data_dir() == tmp_path / "x"
+
+
+@pytest.mark.parametrize("platform, parts", [
+    ("darwin", ("Library", "Application Support", "CrackedOura")),
+    ("linux", (".local", "share", "CrackedOura")),
+])
+def test_posix_locations(no_override, home, monkeypatch, platform, parts):
+    monkeypatch.setattr(paths.sys, "platform", platform)
+    assert paths.user_data_dir() == home.joinpath(*parts)
+
+
+def test_windows_uses_appdata(no_override, monkeypatch, tmp_path):
+    monkeypatch.setattr(paths.sys, "platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    assert paths.user_data_dir() == tmp_path / "Roaming" / "CrackedOura"
+
+
+def test_user_data_dir_creates_nothing(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
+    paths.user_data_dir()
+    assert not (tmp_path / "data").exists()
+
+
+def test_get_user_data_dir_creates_it(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "a" / "b"))
+    assert paths.get_user_data_dir().is_dir()
+
+
+def test_get_user_data_dir_falls_back_when_unwritable(monkeypatch, tmp_path, home):
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(blocker / "data"))
+    got = paths.get_user_data_dir()
+    assert got == home / ".cracked_oura" and got.is_dir()
+
+
+# --- ConfigManager -----------------------------------------------------------
+
+@pytest.fixture
+def cm(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
+    return ConfigManager()
+
+
+def read(path):
+    return json.loads(Path(path).read_text())
+
+
+def test_constructor_writes_nothing(cm, tmp_path):
+    assert not (tmp_path / "data").exists()
+
+
+def test_first_read_creates_defaults(cm):
+    conf = cm.get_config()
+    assert conf["schedule_time"] == "11:00" and conf["status"] == "Idle"
+    assert conf["dashboard"] == {"dashboards": [], "activeDashboardId": None}
+    assert read(cm.config_path)["is_active"] is True
+
+
+def test_existing_files_are_not_overwritten(cm):
+    Path(cm.data_dir).mkdir(parents=True)
+    Path(cm.config_path).write_text(json.dumps({"email": "a@b.c"}))
+    assert cm.get_config()["email"] == "a@b.c"
+    assert "schedule_time" not in read(cm.config_path)
+
+
+def test_update_routes_dashboard_to_its_own_file(cm):
+    cm.update_config(dashboard={"dashboards": [1]}, claude_model="m", email=None)
+    assert read(cm.dashboard_path) == {"dashboard": {"dashboards": [1]}}
+    main = read(cm.config_path)
+    assert main["claude_model"] == "m"
+    assert main["email"] == ""  # None values are skipped, not written
+
+
+def test_update_status(cm):
+    cm.update_status("Running", message="hi")
+    conf = cm.get_config()
+    assert conf["status"] == "Running" and conf["message"] == "hi"
+
+
+@pytest.mark.parametrize("content", ["", "   ", "{broken"])
+def test_corrupt_config_reads_as_empty(cm, content):
+    cm.ensure()
+    Path(cm.config_path).write_text(content)
+    conf = cm.get_config()
+    assert "schedule_time" not in conf and "dashboard" in conf
+
+
+def test_saves_leave_no_temp_files(cm):
+    for i in range(3):
+        cm.update_config(n=i)
+    assert sorted(p.name for p in Path(cm.data_dir).iterdir()) == [
+        "oura_config.json", "oura_dashboard.json"]
+    assert read(cm.config_path)["n"] == 2
