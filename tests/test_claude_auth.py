@@ -97,3 +97,42 @@ def test_backend_start_tightens_token_file(monkeypatch, tmp_path):
     with TestClient(main.app):
         pass
     assert f.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_failed_chmod_on_token_file_warns(monkeypatch, tmp_path, caplog):
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
+    f = claude_auth.token_file()
+    f.write_text("{}")
+    f.chmod(0o644)
+
+    def refuse(path, mode, **kw):
+        raise PermissionError(1, "Operation not permitted", str(path))
+
+    monkeypatch.setattr(claude_auth.os, "chmod", refuse)
+    with caplog.at_level("WARNING", logger="ClaudeAuth"):
+        assert claude_auth.secure_token_file() is False
+    assert "readable by others" in caplog.text
+    assert "Operation not permitted" in caplog.text
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_backend_starts_when_token_chmod_fails(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from backend.src.api import main
+
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
+    f = claude_auth.token_file()
+    f.write_text("{}")
+    f.chmod(0o644)
+
+    def refuse(path, mode, **kw):
+        raise PermissionError(1, "Operation not permitted", str(path))
+
+    monkeypatch.setattr(claude_auth.os, "chmod", refuse)
+    monkeypatch.setattr(main, "init_db", lambda: None)
+    monkeypatch.setattr(main.config_manager, "ensure", lambda: None)
+    monkeypatch.setattr(main, "setup_logging", lambda: None)
+    with TestClient(main.app) as client:
+        assert client.get("/api/claude/status",
+                          headers={"host": "localhost:8000"}).status_code == 200

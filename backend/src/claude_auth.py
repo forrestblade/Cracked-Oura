@@ -69,7 +69,8 @@ def secure_token_file() -> bool:
 
     Files written before _save_tokens created them 0600 keep their old mode
     until the next refresh; the backend calls this at start. Returns True
-    if it changed the mode. POSIX modes only."""
+    if it changed the mode; a failed chmod logs a warning and returns False
+    so startup goes on. POSIX modes only."""
     if os.name != "posix":
         return False
     path = token_file()
@@ -79,7 +80,15 @@ def secure_token_file() -> bool:
         return False
     if not mode & 0o077:
         return False
-    os.chmod(path, 0o600)
+    try:
+        os.chmod(path, 0o600)
+    except OSError as e:
+        # Not a reason to stop the backend: warn and carry on.
+        logger.warning(
+            f"Claude token file {path} is readable by others (mode {mode:o})"
+            f" and could not be set to 0600: {e}"
+        )
+        return False
     logger.info("Claude token file was readable by others; set to 0600")
     return True
 
