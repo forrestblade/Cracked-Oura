@@ -1,0 +1,284 @@
+"""backend/src/ingestion: CSV reading, value parsing and the processors that
+write Oura export files into SQLite. Uses an in-memory database."""
+from __future__ import annotations
+
+import json
+import zipfile
+from datetime import date, datetime
+
+import pandas as pd
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+
+from backend.src import models
+from backend.src.ingestion.base import IngestionBase
+from backend.src.ingestion.manager import OuraParser
+
+
+@pytest.fixture
+def session():
+    engine = create_engine("sqlite://")
+    models.Base.metadata.create_all(engine)
+    s = sessionmaker(bind=engine)()
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def base():
+    return IngestionBase(None)
+
+
+def write(path, text, encoding="utf-8"):
+    path.write_text(text, encoding=encoding)
+    return path
+
+
+def rows(session, model):
+    return session.execute(select(model)).scalars().all()
+
+
+# --- _read_csv_robust ----------------------------------------------------------
+
+def test_read_missing_or_empty_file(base, tmp_path):
+    assert base._read_csv_robust(str(tmp_path / "nope.csv")) is None
+    assert base._read_csv_robust(str(write(tmp_path / "e.csv", ""))) is None
+
+
+def test_read_semicolon_csv_and_strip_quotes(base, tmp_path):
+    p = write(tmp_path / "x.csv",
+              'id;day;contributors\n'
+              'A;2026-01-01;"{""deep_sleep"": 50}"\n'
+              '\n'
+              'B;2026-01-02;\n')
+    df = base._read_csv_robust(str(p))
+    assert df["id"].tolist() == ["A", "B"]
+    assert df["contributors"][0] == '{""deep_sleep"": 50}'
+    assert base._parse_json_col(df["contributors"][0]) == {"deep_sleep": 50}
+
+
+def test_read_pads_short_rows_and_truncates_long_ones(base, tmp_path):
+    p = write(tmp_path / "x.csv", "a;b;c\n1\n1;2;3;4\n")
+    df = base._read_csv_robust(str(p))
+    assert df.shape == (2, 3)
+    assert df["a"].tolist() == ["1", "1"] and df["b"].isna().tolist() == [True, False]
+    assert df.iloc[1].tolist() == ["1", "2", "3"]
+
+
+def test_read_fills_a_missing_id(base, tmp_path):
+    p = write(tmp_path / "x.csv", "id;day;score\n2026-01-01;80\n")
+    df = base._read_csv_robust(str(p))
+    assert len(df["id"][0]) == 36 and df["day"][0] == "2026-01-01"
+
+
+def test_read_right_aligns_dailyactivity_rows_missing_leading_columns(base, tmp_path):
+    p = write(tmp_path / "dailyactivity.csv", "id;day;score\n2026-01-01;80\n2026-01-02;81\n")
+    df = base._read_csv_robust(str(p))
+    assert df["id"].tolist() == [None, None]
+    assert df["score"].tolist() == ["80", "81"]
+
+
+# --- value parsers -------------------------------------------------------------
+
+@pytest.mark.parametrize("val, expected", [
+    ("12", 12), ("100.0", 100), ("", None), (None, None), ("abc", None),
+    ("nan", None),
+])
+def test_parse_int(base, val, expected):
+    assert base._parse_int(val) == expected
+
+
+@pytest.mark.parametrize("val, expected", [
+    ("36.6", 36.6), ("", None), (None, None), ("abc", None), ("7", 7.0),
+])
+def test_parse_float(base, val, expected):
+    assert base._parse_float(val) == expected
+
+
+def test_parse_dates(base):
+    assert base._parse_date("2026-01-02") == date(2026, 1, 2)
+    assert base._parse_date('"2026-01-02"') == date(2026, 1, 2)
+    assert base._parse_date(date(2026, 1, 3)) == date(2026, 1, 3)
+    assert base._parse_date("") is None and base._parse_date(float("nan")) is None
+    assert base._parse_datetime("2026-01-02T03:04:05") == datetime(2026, 1, 2, 3, 4, 5)
+    assert base._parse_datetime("2026-01-02T03:04:05.123+02:00").utcoffset().seconds == 7200
+    assert base._parse_datetime("nonsense") is None
+    assert base._parse_datetime("") is None
+
+
+@pytest.mark.parametrize("val, expected", [
+    ('{"a": 1}', {"a": 1}), ('"{""a"": 1}"', {"a": 1}), ("[1, 2]", [1, 2]),
+    ("", None), ("null", None), ("{oops", None), (float("nan"), None),
+    ({"a": 1}, {"a": 1}),
+])
+def test_parse_json_col(base, val, expected):
+    assert base._parse_json_col(val) == expected
+
+
+T = datetime(2026, 1, 1, 22, 0)
+
+
+@pytest.mark.parametrize("val, values", [
+    ("4422", [4, 4, 2, 2]),
+    ('{"interval": 300, "items": [50, null, 52]}', [50, None, 52]),
+    ("[1.5, 2.5]", [1.5, 2.5]),
+    ("['a', 'b']", ["a", "b"]),
+    ("1.0, 2.0", [1.0, 2.0]),
+    ({"items": [9]}, [9]),
+    (3, [3]),
+])
+def test_sequence_formats(base, val, values):
+    out = base._parse_sequence_to_timestamped_list(val, T, 30)
+    assert [o["value"] for o in out] == values
+    assert out[0]["timestamp"] == "2026-01-01T22:00:00"
+    if len(out) > 1:
+        assert out[1]["timestamp"] == "2026-01-01T22:00:30"
+
+
+def test_sequence_of_dicts_keeps_fields(base):
+    out = base._parse_sequence_to_timestamped_list('[{"bpm": 50}, {"bpm": 51}]', T, 300)
+    assert out == [{"bpm": 50, "timestamp": "2026-01-01T22:00:00"},
+                   {"bpm": 51, "timestamp": "2026-01-01T22:05:00"}]
+
+
+@pytest.mark.parametrize("val", ["", None, float("nan"), "[]", '{"items": []}', "   "])
+def test_empty_sequences_are_none(base, val):
+    assert base._parse_sequence_to_timestamped_list(val, T, 30) is None
+
+
+# --- processors via parse_directory ----------------------------------------------
+
+def test_heart_rate_and_temperature(session, tmp_path):
+    write(tmp_path / "heartrate.csv",
+          "timestamp;bpm;source\n"
+          "2026-01-01T01:00:00;60;rest\n"
+          "2026-01-01T01:05:00;;rest\n"
+          "2026-01-01T01:10:00;62;awake\n")
+    write(tmp_path / "temperature.csv",
+          "timestamp;skin_temp\n2026-01-01T01:00:00;93.2\n2026-01-01T01:10:00;x\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    hr = rows(session, models.HeartRate)
+    assert [(r.bpm, r.source) for r in hr] == [(60, "rest"), (62, "awake")]
+    assert [r.skin_temp for r in rows(session, models.Temperature)] == [93.2]
+
+
+def test_reingest_updates_instead_of_duplicating(session, tmp_path):
+    p = write(tmp_path / "heartrate.csv", "timestamp;bpm;source\n2026-01-01T01:00:00;60;rest\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    write(p, "timestamp;bpm;source\n2026-01-01T01:00:00;65;rest\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    assert [r.bpm for r in rows(session, models.HeartRate)] == [65]
+
+
+def test_sleep_merges_sleeptime_and_spo2(session, tmp_path):
+    write(tmp_path / "dailysleep.csv",
+          'id;day;score;contributors\nA;2026-01-01;80;"{""deep_sleep"": 50}"\n')
+    write(tmp_path / "sleeptime.csv",
+          "id;day;recommendation;status\nT;2026-01-01;earlier;ok\n")
+    write(tmp_path / "dailyspo2.csv",
+          'id;day;spo2_percentage;breathing_disturbance_index\n'
+          'S;2026-01-01;"{""average"": 96.5}";3\n')
+    OuraParser(session).parse_directory(str(tmp_path))
+    (s,) = rows(session, models.Sleep)
+    assert (s.id, s.day, s.score) == ("A", date(2026, 1, 1), 80)
+    assert s.contributors == {"deep_sleep": 50}
+    assert (s.recommendation, s.status) == ("earlier", "ok")
+    assert (s.average_spo2, s.breathing_disturbance_index) == (96.5, 3)
+
+
+def test_readiness_merges_stress_and_dedupes_days(session, tmp_path):
+    write(tmp_path / "dailyreadiness.csv",
+          "id;day;score;temperature_deviation;contributors\n"
+          "R1;2026-01-01;70;0.1;\nR2;2026-01-01;75;-0.2;\n")
+    write(tmp_path / "dailystress.csv",
+          "id;day;stress_high;recovery_high;day_summary\nX;2026-01-01;3600;1800;normal\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    (r,) = rows(session, models.Readiness)
+    assert (r.score, r.temperature_deviation) == (75, -0.2)
+    assert (r.stress_high, r.recovery_high, r.day_summary) == (3600, 1800, "normal")
+
+
+def test_resilience_flattens_contributors(session, tmp_path):
+    write(tmp_path / "dailyresilience.csv",
+          'id;day;level;contributors\n'
+          'Z;2026-01-01;solid;"{""sleep_recovery"": 60, ""stress"": 40}"\n')
+    OuraParser(session).parse_directory(str(tmp_path))
+    (r,) = rows(session, models.Resilience)
+    assert (r.level, r.sleep_recovery, r.daytime_recovery, r.stress) == (
+        "solid", 60.0, None, 40.0)
+
+
+def test_activity_then_daytime_stress(session, tmp_path):
+    write(tmp_path / "dailyactivity.csv",
+          "id;day;score;steps;class_5_min\nA;2026-01-01;88;9000;0012\n")
+    write(tmp_path / "daytimestress.csv",
+          "timestamp;stress_value;recovery_value\n"
+          "2026-01-01T10:00:00;20;\n2026-01-01T10:15:00;30;5\n"
+          "2026-01-02T09:00:00;10;0\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    acts = {a.day: a for a in rows(session, models.Activity)}
+    a = acts[date(2026, 1, 1)]
+    assert (a.score, a.steps) == (88, 9000)
+    assert [c["value"] for c in a.class_5_min] == [0, 0, 1, 2]
+    assert a.stress == [
+        {"timestamp": "2026-01-01T10:00:00", "stress": 20, "recovery": None},
+        {"timestamp": "2026-01-01T10:15:00", "stress": 30, "recovery": 5}]
+    assert acts[date(2026, 1, 2)].score is None  # placeholder day for stress
+
+
+def test_sleep_session_sequences_start_at_bedtime(session, tmp_path):
+    write(tmp_path / "sleepmodel.csv",
+          "id;day;bedtime_start;bedtime_end;type;sleep_phase_5_min;heart_rate\n"
+          'S1;2026-01-02;2026-01-01T23:00:00;2026-01-02T07:00:00;long_sleep;4412;'
+          '"{""interval"": 300, ""items"": [55, 54]}"\n')
+    OuraParser(session).parse_directory(str(tmp_path))
+    (s,) = rows(session, models.SleepSession)
+    assert s.type == "long_sleep" and s.start_time == datetime(2026, 1, 1, 23, 0)
+    assert [p["value"] for p in s.sleep_phase_5_min] == [4, 4, 1, 2]
+    assert s.hr_data[1] == {"timestamp": "2026-01-01T23:05:00", "value": 54}
+
+
+def test_workouts_tags_battery_and_config(session, tmp_path):
+    write(tmp_path / "workout.csv",
+          "id;day;start_datetime;end_datetime;activity;calories;distance;intensity\n"
+          "W;2026-01-01;2026-01-01T07:00:00;2026-01-01T07:30:00;running;300.5;5000;hard\n")
+    write(tmp_path / "enhancedtag.csv",
+          "id;start_time;end_time;tag_type_code;comment\nG;2026-01-01T20:00:00;;coffee;late\n")
+    write(tmp_path / "ringbatterylevel.csv",
+          "timestamp;level;charging;in_charger\n2026-01-01T08:00:00;87;0;0\n"
+          "2026-01-01T09:00:00;88;1;1\n")
+    write(tmp_path / "ringconfiguration.csv",
+          "id;firmware_version;size;color;hardware_type\nC;2.9.1;9;black;gen4\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    (w,) = rows(session, models.Workout)
+    assert (w.activity, w.calories, w.distance) == ("running", 300.5, 5000.0)
+    assert [t.tag_type_code for t in rows(session, models.Tag)] == ["coffee"]
+    assert [(b.level, b.charging) for b in rows(session, models.RingBattery)] == [
+        (87, False), (88, True)]
+    (c,) = rows(session, models.RingConfiguration)
+    assert (c.firmware_version, c.size) == ("2.9.1", 9)
+
+
+def test_parse_zip_finds_nested_folder(session, tmp_path):
+    z = tmp_path / "export.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("Oura/data/dailyactivity.csv", "id;day;score\nA;2026-01-01;77\n")
+        zf.writestr("Oura/data/heartrate.csv", "timestamp;bpm;source\n2026-01-01T01:00:00;60;rest\n")
+    OuraParser(session).parse_zip(str(z))
+    assert [a.score for a in rows(session, models.Activity)] == [77]
+    assert len(rows(session, models.HeartRate)) == 1
+
+
+def test_parse_zip_rejects_a_non_zip(session, tmp_path, caplog):
+    p = write(tmp_path / "x.zip", "not a zip")
+    OuraParser(session).parse_zip(str(p))
+    assert "Invalid ZIP" in caplog.text
+
+
+def test_batch_upsert_splits_large_inputs(session):
+    b = IngestionBase(session)
+    data = [models.HeartRate(timestamp=datetime(2026, 1, 1, 0, i // 60, i % 60),
+                             bpm=60, source="") for i in range(2500)]
+    b._batch_upsert(models.HeartRate, data, ["timestamp"], batch_size=1000)
+    assert len(rows(session, models.HeartRate)) == 2500
