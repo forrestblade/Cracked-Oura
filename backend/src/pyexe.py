@@ -49,10 +49,13 @@ def pid_alive(pid: int, *, platform: str | None = None) -> bool:
         try:
             import ctypes
 
+            # ctypes.windll only exists on Windows; getattr keeps type
+            # checkers on other platforms quiet.
+            kernel32 = getattr(ctypes, "windll").kernel32
             # PROCESS_QUERY_LIMITED_INFORMATION
-            h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+            h = kernel32.OpenProcess(0x1000, False, pid)
             if h:
-                ctypes.windll.kernel32.CloseHandle(h)
+                kernel32.CloseHandle(h)
                 return True
             return False
         except Exception:

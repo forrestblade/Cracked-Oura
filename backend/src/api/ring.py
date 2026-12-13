@@ -177,7 +177,12 @@ def ring_sync():
     if lock_held(LOCK_DIR):
         raise HTTPException(status_code=409, detail="sync already running")
     try:
-        creation = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        # A statement-level platform check lets type checkers skip the
+        # Windows-only constant on other platforms.
+        if sys.platform == "win32":
+            creation = subprocess.CREATE_NO_WINDOW
+        else:
+            creation = 0
         with (RINGLINK / "sync.log").open("a") as log:
             subprocess.Popen(
                 [str(ringlink_python()), "-u", str(SYNC_SCRIPT)],
