@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,7 @@ def ringlink(tmp_path, monkeypatch):
     monkeypatch.setattr(ring, "LOCK_DIR", rl / ".sync.lock")
     monkeypatch.setattr(ring, "SYNC_SCRIPT", rl / "sync_ring.py")
     monkeypatch.setattr(ring, "RINGLINK_VENV", rl / "venv310")
+    monkeypatch.setattr(ring, "SKIP_FILE", rl / "sync_skip.json", raising=False)
     monkeypatch.delenv("RINGLINK_PYTHON", raising=False)
     calls = []
 
@@ -97,3 +99,59 @@ def test_daemon_lock_with_dead_pid_is_ignored(ringlink):
     rl, calls = ringlink
     (rl / ".daemon.lock").write_text("999999999\n")
     assert ring.ring_sync() == {"message": "sync started"}
+
+
+# --- the sync lock: backend and sync_ring.py must agree --------------------
+
+@pytest.fixture
+def sync_ring_in(ringlink, monkeypatch):
+    """sync_ring.py pointed at the same tmp ringlink folder as the backend."""
+    import sync_ring
+    rl, _ = ringlink
+    monkeypatch.setattr(sync_ring, "HERE", rl)
+    monkeypatch.setattr(sync_ring, "STATUS_FILE", rl / "ring_status.json")
+    monkeypatch.setattr(sync_ring, "LOCK_DIR", rl / ".sync.lock")
+    monkeypatch.setattr(sync_ring, "SKIP_FILE", rl / "sync_skip.json",
+                        raising=False)
+    runs = []
+    monkeypatch.setattr(sync_ring, "run_ring_session",
+                        lambda: runs.append(1) or 0)
+    import decode_events
+    for step in ("cmd_decode", "cmd_export", "cmd_ingest"):
+        monkeypatch.setattr(decode_events, step, lambda *a, **k: None)
+    return sync_ring, runs
+
+
+def age_lock(lock: Path, seconds: float) -> None:
+    lock.mkdir()
+    t = time.time() - seconds
+    os.utime(lock, (t, t))
+
+
+@pytest.mark.parametrize("offset", [
+    -30,
+    pytest.param(30, marks=pytest.mark.xfail(
+        strict=True, reason="backend and sync_ring disagree")),
+])
+def test_backend_and_sync_ring_agree_on_a_stale_lock(ringlink, sync_ring_in,
+                                                     offset):
+    """Whatever the lock's age, either the backend refuses (409) or the sync
+    it spawns breaks the lock and runs. Never "sync started" and a skip."""
+    rl, calls = ringlink
+    sync_ring, runs = sync_ring_in
+    age_lock(rl / ".sync.lock", ring.LOCK_STALE_S + offset)
+    try:
+        ring.ring_sync()
+        backend_refused = False
+    except HTTPException as e:
+        assert e.status_code == 409
+        backend_refused = True
+    sync_ring.main()
+    assert backend_refused == (runs == [])
+
+
+@pytest.mark.xfail(strict=True, reason="shared value not there yet")
+def test_one_stale_value(sync_ring_in):
+    from backend.src import sync_lock
+    sync_ring, _ = sync_ring_in
+    assert ring.LOCK_STALE_S == sync_ring.LOCK_STALE_S == sync_lock.LOCK_STALE_S

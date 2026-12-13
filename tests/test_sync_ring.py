@@ -22,6 +22,8 @@ def sr(tmp_path, monkeypatch):
     monkeypatch.setattr(sync_ring, "BATTERY_LOG", tmp_path / "battery_log.jsonl")
     monkeypatch.setattr(sync_ring, "EVENTS_FILE", tmp_path / "events.jsonl")
     monkeypatch.setattr(sync_ring, "CURSOR_FILE", tmp_path / "ring_cursor.txt")
+    monkeypatch.setattr(sync_ring, "SKIP_FILE", tmp_path / "sync_skip.json",
+                        raising=False)
     sleeps = []
     monkeypatch.setattr(sync_ring.time, "sleep", sleeps.append)
     steps = []
@@ -211,3 +213,25 @@ def test_stale_lock_is_broken(sr, monkeypatch):
     assert sr.main() == 0
     assert calls == [1]
     assert not sr.LOCK_DIR.exists()
+
+
+# A run that finds the lock held must say so where the backend can read it;
+# printing to sync.log alone left "Sync now" doing nothing with no reason.
+@pytest.mark.xfail(strict=True, reason="skip reason not recorded yet")
+def test_skip_on_held_lock_records_why(sr, monkeypatch):
+    session_results(monkeypatch, 1)
+    sr.LOCK_DIR.mkdir()
+    assert sr.main() == 0
+    skip = sr.read_skip()
+    assert skip["reason"] == "busy"
+    assert "another sync is running" in skip["detail"]
+    assert skip["at"].endswith("+00:00")
+    assert not sr.STATUS_FILE.exists()  # the running sync owns ring_status.json
+
+
+@pytest.mark.xfail(strict=True, reason="skip reason not recorded yet")
+def test_a_run_that_takes_the_lock_clears_an_old_skip(sr, monkeypatch):
+    session_results(monkeypatch, 1)
+    sr.SKIP_FILE.write_text('{"reason": "busy"}')
+    assert sr.main() == 0
+    assert sr.read_skip() is None
