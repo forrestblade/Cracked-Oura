@@ -31,6 +31,7 @@ ringlink/ring_bond.json
 ringlink/ring_addr.txt
 # Personal biometric data & runtime state
 ringlink/events.jsonl
+ringlink/events.archive.jsonl
 ringlink/decoded_events.jsonl
 ringlink/battery_log.jsonl
 ringlink/ring_status.json
@@ -42,6 +43,10 @@ ringlink/.daemon.lock
 ringlink/daemon.log
 ringlink/ring_cursor.txt
 ringlink/soft_reset.request
+ringlink/dongle_reset.request
+# atomic-write temporaries (events.tmp, ring_status.tmp, ring_cursor.tmp,
+# sync_skip.tmp, daemon.log.tmp) hold the same data as the files above
+ringlink/*.tmp
 # Personal profile + nightly baselines (biometric data)
 ringlink/profile.json
 ringlink/baselines.json
