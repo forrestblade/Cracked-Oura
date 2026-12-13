@@ -163,7 +163,6 @@ def test_init_db_follows_the_fallback_data_folder(monkeypatch, tmp_path, home):
         engine.dispose()
 
 
-@pytest.mark.xfail(strict=True, reason="config stays on the unwritable folder")
 def test_config_follows_the_fallback_data_folder(monkeypatch, tmp_path, home):
     blocker = tmp_path / "file"
     blocker.write_text("")

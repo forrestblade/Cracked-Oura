@@ -24,18 +24,23 @@ class ConfigManager:
     def __init__(self):
         # Paths only: no files are created until ensure() or first use, so
         # importing the backend has no side effects on disk.
-        self.data_dir = user_data_dir()
-        self.config_path = os.path.join(self.data_dir, CONFIG_FILE)
-        self.dashboard_path = os.path.join(self.data_dir, DASHBOARD_FILE)
+        self._use_dir(user_data_dir())
         self._lock = threading.Lock()
         self._ready = False
+
+    def _use_dir(self, data_dir):
+        self.data_dir = data_dir
+        self.config_path = os.path.join(data_dir, CONFIG_FILE)
+        self.dashboard_path = os.path.join(data_dir, DASHBOARD_FILE)
 
     def ensure(self):
         """Creates the data folder and default config files once. Called at
         app startup and before the first read or write."""
         if self._ready:
             return
-        get_user_data_dir()
+        # get_user_data_dir() may fall back to another folder when the usual
+        # one cannot be made; the config files go where it went.
+        self._use_dir(get_user_data_dir())
         self._ensure_config()
         self._ready = True
 
