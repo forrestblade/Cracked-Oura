@@ -9,6 +9,7 @@ import zipfile
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.src import paths
 from backend.src.api import claude, main, routes
 
 BASE = "http://127.0.0.1:8000"
@@ -91,3 +92,55 @@ def test_request_refusal_names_the_reason():
         "origin not allowed"
     assert main.request_refusal(None, "x.test:8000") == "host not allowed"
     assert main.request_refusal(None, None) == "host not allowed"
+
+
+def _routes() -> list[tuple[str, str]]:
+    """(method, path) for every route the app serves, path parameters
+    filled with 1. Read from the OpenAPI schema so routers included later
+    are listed too."""
+    out = []
+    for path, ops in main.app.openapi()["paths"].items():
+        filled = path
+        while "{" in filled:
+            start = filled.index("{")
+            filled = filled[:start] + "1" + filled[filled.index("}") + 1:]
+        out.extend((m.upper(), filled) for m in ops)
+    return out
+
+
+WRITE_ROUTES = [r for r in _routes() if r[0] != "GET"]
+
+
+def test_write_routes_are_listed():
+    assert ("POST", "/api/ring/sync") in WRITE_ROUTES
+    assert ("POST", "/api/ingest/zip") in WRITE_ROUTES
+    assert ("DELETE", "/api/tags/1") in WRITE_ROUTES
+
+
+@pytest.mark.parametrize("method, path", WRITE_ROUTES,
+                         ids=[f"{m} {p}" for m, p in WRITE_ROUTES])
+def test_every_write_route_refuses_a_foreign_origin(method, path, monkeypatch,
+                                                   tmp_path):
+    # The middleware answers before the route runs, so no route needs a
+    # stub: "origin not allowed" is its text, not any route's. Should the
+    # check ever be lost, the routes that do run write to tmp_path, not to
+    # the real data folder.
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path))
+    r = client.request(method, path,
+                       headers={"Origin": "https://evil.example"})
+    assert r.status_code == 403
+    assert r.text == "origin not allowed"
+
+
+# GET routes are let through from any page that only sends a GET (a link,
+# an <img>), so none of them may change data. This list pins them: a new
+# GET route has to be added here by someone who checked it changes nothing.
+READ_ONLY_GETS = {
+    "/api/claude/auth/status", "/api/dashboard", "/api/days/1",
+    "/api/query", "/api/ring/status", "/api/schema", "/api/tags",
+    "/api/workouts",
+}
+
+
+def test_get_routes_are_the_known_read_only_ones():
+    assert {p for m, p in _routes() if m == "GET"} == READ_ONLY_GETS
