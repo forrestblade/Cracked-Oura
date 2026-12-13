@@ -315,8 +315,9 @@ export function normalizeTimeSeriesData(
                 24 * 60 * 60 * 1000   // 1 day
             ];
 
-            // Find smallest interval that keeps points under MAX_POINTS
-            let INTERVAL = INTERVALS[0];
+            // Find smallest interval that keeps points under MAX_POINTS; past
+            // about 5.5 years even a day is too fine, so use a day anyway.
+            let INTERVAL = INTERVALS[INTERVALS.length - 1];
             for (const interval of INTERVALS) {
                 if (interval >= minInterval) {
                     INTERVAL = interval;

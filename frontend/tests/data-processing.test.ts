@@ -349,4 +349,15 @@ describe('normalizeTimeSeriesData: malformed rows', () => {
         const data: DatedRow[] = [{ date: 'garbage', score: 99 }, { date: '2024-01-02', score: 2 }];
         expect(normalizeTimeSeriesData(data, 'score').data.map(p => p.score)).toEqual([2]);
     });
+
+    test('years of samples are capped at one point a day, not one every 5 minutes', () => {
+        const data: DatedRow[] = [
+            { date: '2018-01-01T00:00:00', heart_rate: 60 },
+            { date: '2024-01-01T00:00:00', heart_rate: 70 },
+        ];
+        const out = normalizeTimeSeriesData(data, 'heart_rate');
+        // 2191 days; at 5 minutes it was 631,009 points.
+        expect(out.data.length).toBeLessThanOrEqual(2192);
+        expect(out.data[0].heart_rate).toBe(60);
+    });
 });
