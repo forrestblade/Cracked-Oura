@@ -298,3 +298,21 @@ def test_rows_without_a_timestamp_are_skipped_not_fatal(session, tmp_path):
     assert [r.skin_temp for r in rows(session, models.Temperature)] == [93.2]
     assert [r.level for r in rows(session, models.RingBattery)] == [87]
     assert len(rows(session, models.RingConfiguration)) == 1
+
+
+def test_daytime_stress_across_a_dst_change_and_bad_rows(session, tmp_path):
+    """pd.to_datetime on the whole column raised on mixed UTC offsets (any
+    file spanning a DST change) and on one bad value, aborting the import."""
+    write(tmp_path / "daytimestress.csv",
+          "timestamp;stress_value;recovery_value\n"
+          "2026-03-07T10:00:00.000-06:00;20;1\n"
+          "not a time;5;5\n"
+          "2026-03-08T10:00:00.000-05:00;30;2\n")
+    write(tmp_path / "heartrate.csv", "timestamp;bpm;source\n2026-03-08T01:00:00;60;rest\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    acts = {a.day: a.stress for a in rows(session, models.Activity)}
+    assert acts == {
+        date(2026, 3, 7): [{"timestamp": "2026-03-07T10:00:00-06:00", "stress": 20, "recovery": 1}],
+        date(2026, 3, 8): [{"timestamp": "2026-03-08T10:00:00-05:00", "stress": 30, "recovery": 2}],
+    }
+    assert len(rows(session, models.HeartRate)) == 1

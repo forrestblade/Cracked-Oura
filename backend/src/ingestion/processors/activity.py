@@ -139,8 +139,14 @@ class ActivityProcessor(IngestionBase):
         """Merges daytime stress data into the Activity table."""
         logger.info(f"Merging {len(df)} stress records into Activity...")
 
-        df["timestamp"] = pd.to_datetime(df["timestamp"])
-        df["day"] = df["timestamp"].dt.date
+        # Parse each value on its own: converting the column at once raised on
+        # mixed UTC offsets (a file spanning a DST change) and on one bad value.
+        df = df.copy()
+        df["timestamp"] = df["timestamp"].map(self._parse_datetime)
+        df = df[df["timestamp"].notna()]
+        if df.empty:
+            return
+        df["day"] = df["timestamp"].map(lambda ts: ts.date())
 
         grouped = df.groupby("day")
 
