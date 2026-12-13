@@ -1,9 +1,18 @@
 const BASE_URL = 'http://localhost:8000';
 
+// One step of the analyst's work as backend/src/llm.py reports it.
+export interface AdvisorThought {
+    step: number;
+    type: string;
+    tool?: string;
+    params?: string | { query?: string; code?: string };
+    content?: unknown;
+}
+
 export interface ChatMessage {
     role: 'user' | 'assistant';
     content: string;
-    thoughts?: any[];
+    thoughts?: AdvisorThought[];
 }
 
 export const api = {
@@ -156,7 +165,7 @@ export const api = {
         return res.json();
     },
 
-    saveLayout: async (layout: any) => {
+    saveLayout: async (layout: unknown) => {
         const res = await fetch(`${BASE_URL}/api/dashboard`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -167,7 +176,7 @@ export const api = {
     },
 
     // --- Chat ---
-    sendChatMessage: async (message: string, history: ChatMessage[], context?: any) => {
+    sendChatMessage: async (message: string, history: ChatMessage[], context?: unknown) => {
         const res = await fetch(`${BASE_URL}/api/advisor/chat`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },

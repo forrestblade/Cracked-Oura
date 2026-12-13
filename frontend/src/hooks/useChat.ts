@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
-import { api } from '@/lib/api';
+import { api, type AdvisorThought } from '@/lib/api';
 
 export interface Message {
     role: 'user' | 'assistant';
     content: string;
-    thoughts?: any[];
+    thoughts?: AdvisorThought[];
 }
 
 const STORAGE_KEY = 'oura_chat_history';

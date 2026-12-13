@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Terminal, Database } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type { AdvisorThought } from "@/lib/api";
 
-export function ThoughtsDisplay({ thoughts }: { thoughts: any[] }) {
+export function ThoughtsDisplay({ thoughts }: { thoughts: AdvisorThought[] }) {
     const [isOpen, setIsOpen] = useState(false);
 
     // Find SQL query
     const sqlStep = thoughts.find(t => t.tool === 'run_sql');
-    const sqlQuery = sqlStep?.params?.query;
+    const sqlQuery = sqlStep?.params && typeof sqlStep.params === 'object' ? sqlStep.params.query : undefined;
 
     return (
         <div className="w-full max-w-2xl bg-card border rounded-lg overflow-hidden text-sm mt-3">
@@ -36,7 +37,7 @@ export function ThoughtsDisplay({ thoughts }: { thoughts: any[] }) {
                         </div>
                         <div className="space-y-2">
                             <div className="text-yellow-600 dark:text-yellow-400 overflow-x-auto whitespace-pre-wrap bg-background p-2 rounded border">
-                                {step.params?.code}
+                                {step.params && typeof step.params === 'object' ? step.params.code : undefined}
                             </div>
                             {resultStep && (
                                 <div className="text-muted-foreground overflow-x-auto whitespace-pre-wrap bg-background/50 p-2 rounded border border-dashed">
@@ -74,7 +75,7 @@ export function ThoughtsDisplay({ thoughts }: { thoughts: any[] }) {
     );
 }
 
-function ThoughtStep({ step }: { step: any }) {
+function ThoughtStep({ step }: { step: AdvisorThought }) {
     const [isExpanded, setIsExpanded] = useState(false);
     const content = typeof step.content === 'string' ? step.content : JSON.stringify(step.content, null, 2);
     const isLong = content.split('\n').length > 10;
