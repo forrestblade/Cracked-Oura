@@ -21,6 +21,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+from pyexe import pid_alive  # noqa: E402,F401  (ring_daemon imports it from here)
+
 STATUS_FILE = HERE / "ring_status.json"
 LOCK_DIR = HERE / ".sync.lock"
 BATTERY_LOG = HERE / "battery_log.jsonl"
@@ -107,18 +109,6 @@ def write_status(state: str, **fields):
     tmp = STATUS_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(prev, indent=2))
     os.replace(tmp, STATUS_FILE)
-
-
-def pid_alive(pid: int) -> bool:
-    try:
-        import ctypes
-        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
-        if h:
-            ctypes.windll.kernel32.CloseHandle(h)
-            return True
-        return False
-    except Exception:
-        return False
 
 
 def daemon_alive() -> bool:
