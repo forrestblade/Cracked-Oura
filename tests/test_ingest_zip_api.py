@@ -44,7 +44,6 @@ def test_upload_removed_after_success(monkeypatch, temp_dir):
     assert list(temp_dir.iterdir()) == []
 
 
-@pytest.mark.xfail(strict=True, reason="a failed parse leaves the upload behind")
 def test_upload_removed_after_failure(monkeypatch, temp_dir):
     fake_parser(monkeypatch, fail=True)
     with pytest.raises(HTTPException):

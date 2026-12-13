@@ -411,20 +411,27 @@ async def ingest_zip(file: UploadFile = File(...), db: Session = Depends(get_db)
     Endpoint for uploading and ingesting an Oura export ZIP file manually.
     """
     parser = OuraParser(db)
+    tmp_path = None
     try:
         with tempfile.NamedTemporaryFile(delete=False, suffix=".zip") as tmp_file:
-            shutil.copyfileobj(file.file, tmp_file)
             tmp_path = tmp_file.name
+            shutil.copyfileobj(file.file, tmp_file)
 
         logger.info(f"Received ZIP file, saved to {tmp_path}")
 
         parser.parse_zip(tmp_path)
-        os.remove(tmp_path)
 
         return {"message": "Ingestion successful"}
     except Exception as e:
         logger.error(f"Ingestion error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        # The upload is a copy of the user's health data; never leave it.
+        if tmp_path:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 # -----------------------------------------------------------------------------
