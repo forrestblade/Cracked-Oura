@@ -132,3 +132,19 @@ def test_rotation_moves_old_lines_and_keeps_recent_and_odd_ones(tmp_path, monkey
     de.rotate_events(p)
     assert p.read_text() == "not json\n" + new
     assert (tmp_path / "events.archive.jsonl").read_text() == "earlier\n" + old
+
+
+def test_torn_and_corrupt_lines_are_skipped_with_a_warning(tmp_path, capsys):
+    """A drain killed mid-write leaves half a line, and the next drain
+    appends onto it. One bad line must not stop every later decode."""
+    good = json.dumps({"ts": T0, "raw": inner_record(0x46, 1, TEMP).hex()})
+    good2 = json.dumps({"ts": T0 + 1, "raw": inner_record(0x46, 2, TEMP).hex()})
+    p = tmp_path / "e.jsonl"
+    p.write_text(good + "\n"
+                 + '{"ts": 17800, "ra' + good2 + "\n"        # torn + appended
+                 + json.dumps({"ts": T0, "raw": "zz"}) + "\n"  # bad hex
+                 + json.dumps({"raw": "00"}) + "\n"            # no ts
+                 + good2 + "\n")
+    recs = de.load_records(p)
+    assert [r["ring_time"] for r in recs] == [1, 2]
+    assert "skipped 3 unreadable line(s)" in capsys.readouterr().out

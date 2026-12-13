@@ -77,15 +77,26 @@ def load_records(events_path: Path):
     session's max means the ring restarted (and possibly wiped history).
     """
     # Pass 1: raw rows -> drain sessions (split on >120 s host-ts gaps)
+    # A drain killed mid-write leaves half a line, and the next drain appends
+    # onto it. Skip such lines instead of failing every later decode.
     rows = []
+    bad = 0
     with events_path.open() as fh:
         for lineno, line in enumerate(fh, 1):
             line = line.strip()
             if not line:
                 continue
-            row = json.loads(line)
+            try:
+                row = json.loads(line)
+                row["ts"] = float(row["ts"])
+                bytes.fromhex(row["raw"])
+            except (ValueError, KeyError, TypeError):
+                bad += 1
+                continue
             row["lineno"] = lineno
             rows.append(row)
+    if bad:
+        print(f"  [decode] skipped {bad} unreadable line(s) in {events_path.name}")
 
     sessions = []
     for row in rows:
