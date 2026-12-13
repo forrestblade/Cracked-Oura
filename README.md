@@ -277,8 +277,9 @@ cd ringlink
 The daemon drains the ring every 20 s and loads new data into the database
 every 5 min, using `backend/venv` for the load. The dashboard's ring
 indicator shows sync freshness and battery, with a "Sync now" button.
-Edit `ringlink/profile.json` (age, weight, height, sleep need) after the
-first run; the scores use it.
+The first decode writes `ringlink/profile.json` with defaults (age 30,
+80 kg, 178 cm, male, 8 h sleep need, 500 kcal activity target); edit it to
+match you, since the scores and calorie estimates use it.
 
 ### Useful ringlink commands
 
