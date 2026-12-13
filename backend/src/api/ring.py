@@ -17,6 +17,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
+from backend.src.pyexe import pid_alive, venv_python
+
 logger = logging.getLogger("RingLink")
 
 ring_router = APIRouter()
@@ -28,7 +30,20 @@ RINGLINK = Path(os.environ.get("RINGLINK_DIR", str(_default_ringlink)))
 STATUS_FILE = RINGLINK / "ring_status.json"
 LOCK_DIR = RINGLINK / ".sync.lock"
 SYNC_SCRIPT = RINGLINK / "sync_ring.py"
-VENV_PY = RINGLINK / "venv310" / "Scripts" / "python.exe"
+# ringlink's own venv (py3.10 for the Nordic dongle driver). RINGLINK_PYTHON
+# overrides; see backend/src/pyexe.py for the lookup order.
+RINGLINK_VENV = RINGLINK / "venv310"
+RINGLINK_PYTHON_ENV = "RINGLINK_PYTHON"
+
+
+def ringlink_python() -> Path | None:
+    """Interpreter for sync_ring.py, resolved per call (env may change)."""
+    return venv_python(RINGLINK_VENV, RINGLINK_PYTHON_ENV)
+
+
+def _sync_available() -> bool:
+    py = ringlink_python()
+    return SYNC_SCRIPT.exists() and py is not None and py.exists()
 
 # A healthy sync run now finishes in < 3 min (fail-fast connect cycles +
 # incremental drains). Beyond these windows the run is considered dead.
@@ -43,25 +58,12 @@ def _read_status() -> dict:
         return {}
 
 
-def _pid_alive(pid: int) -> bool:
-    try:
-        import ctypes
-
-        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
-        if h:
-            ctypes.windll.kernel32.CloseHandle(h)
-            return True
-        return False
-    except Exception:
-        return False
-
-
 def _daemon_alive() -> bool:
     lock = RINGLINK / ".daemon.lock"
     if not lock.exists():
         return False
     try:
-        return _pid_alive(int(lock.read_text().strip()))
+        return pid_alive(int(lock.read_text().strip()))
     except Exception:
         return False
 
@@ -131,7 +133,7 @@ def ring_status():
         indicator = "error"
 
     return {
-        "available": SYNC_SCRIPT.exists() and VENV_PY.exists(),
+        "available": _sync_available(),
         "indicator": indicator,
         "syncing": syncing,
         "waiting": hunting,
@@ -155,7 +157,7 @@ def ring_status():
 @ring_router.post("/api/ring/sync")
 def ring_sync():
     """Manual 'Sync now': spawn the sync pipeline detached (it self-locks)."""
-    if not (SYNC_SCRIPT.exists() and VENV_PY.exists()):
+    if not _sync_available():
         raise HTTPException(status_code=503, detail="ringlink not installed")
     if _daemon_alive():
         st = _read_status()
@@ -168,7 +170,7 @@ def ring_sync():
         creation = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         with (RINGLINK / "sync.log").open("a") as log:
             subprocess.Popen(
-                [str(VENV_PY), "-u", str(SYNC_SCRIPT)],
+                [str(ringlink_python()), "-u", str(SYNC_SCRIPT)],
                 cwd=str(RINGLINK),
                 stdout=log,
                 stderr=subprocess.STDOUT,
