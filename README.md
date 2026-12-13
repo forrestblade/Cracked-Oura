@@ -415,8 +415,8 @@ preview reads what the analyst sends; it and the Python test share
 
 Not covered: the live Bluetooth session (`oura_ring.py`, the connected loop
 of `ring_daemon.py`), the Windows helper scripts, and the React components
-themselves (the only frontend unit test is the SQL preview's helper, run
-with `node --test`).
+themselves (the frontend unit tests, run with Vitest, cover plain
+TypeScript helpers only).
 
 CI (`.github/workflows/ci.yml`) runs all of the above: the frontend on
 Ubuntu with Node 22, the Python checks on Ubuntu and macOS with Python 3.13.
