@@ -31,8 +31,8 @@ local pipeline:
 
 ```
 Oura Ring 4 ──BLE──▶ nRF52840 dongle ──▶ ringlink/ (Python)          ──▶ SQLite ──▶ Electron dashboard
-                     (Nordic connectivity   drain → decode → export       %APPDATA%/       (frontend/ + backend/)
-                      firmware, serial)     → ingest                      CrackedOura
+                     (Nordic connectivity   drain → decode → export       data             (frontend/ + backend/)
+                      firmware, serial)     → ingest                      folder
 ```
 
 Your health data never touches Oura's cloud. You don't need an Oura account,
@@ -157,11 +157,8 @@ Notes:
   `npm config set script-shell "C:\Program Files\Git\bin\bash.exe"`.
   The repo's `frontend/.npmrc` no longer sets it, so macOS and Linux work
   with npm's defaults.
-- The backend keeps its data (database, config, log, Claude tokens) in
-  `%APPDATA%\CrackedOura` on Windows, `~/Library/Application Support/CrackedOura`
-  on macOS and `~/.local/share/CrackedOura` on Linux. Set
-  `CRACKED_OURA_DATA_DIR` to use another folder. Nothing is created until the
-  app starts; importing the backend writes nothing.
+- The backend's data folder differs per OS; see
+  [Where your data is kept](#where-your-data-is-kept).
 - Python interpreters are found per OS: `<venv>/Scripts/python.exe` on
   Windows, `<venv>/bin/python` elsewhere (`backend/src/pyexe.py`,
   `ringlink/pyexe.py`). Overrides: `RINGLINK_PYTHON` for the "Sync now"
@@ -308,6 +305,66 @@ Working notes live in `docs/notes/`: `ringlink-HANDOFF.md` is the
 engineering log (protocol notes, failure modes, gotchas) and
 `SESSION-HANDOFF-2026-07-21.md` is a snapshot of the operational state on
 that date (daemon architecture, environment gotchas, open work).
+
+## Network: what listens and what goes out
+
+- The backend listens on `127.0.0.1:8000` only, in every way it is started
+  (Electron dev, the packaged app, `python -m backend.src.api.main`). It is
+  not reachable from other machines on your network. It has no login, so
+  any program or user on your own computer can read it.
+- The Vite dev server (`npm run dev`) listens on `localhost:5173` only.
+- The API answers browser requests only from the app's own pages
+  (`localhost`/`127.0.0.1` on ports 5173 and 8000), so a website open in
+  your browser cannot read your data through it. Add origins with
+  `CRACKED_OURA_CORS_ORIGINS` (comma-separated) if you need to.
+- Nothing goes out unless you use the AI analyst. Signing in talks to
+  `claude.ai` and `console.anthropic.com`; each question goes to
+  `api.anthropic.com`, together with the database schema and the rows the
+  analyst's read-only SQL queries return (up to 200 rows per query). Do
+  not use the analyst if your health data must stay on your machine.
+
+## Where your data is kept
+
+**Data folder** (database, settings, log, Claude sign-in):
+
+| OS | Folder |
+|---|---|
+| Windows | `%APPDATA%\CrackedOura` |
+| macOS | `~/Library/Application Support/CrackedOura` |
+| Linux | `~/.local/share/CrackedOura` |
+| any | `$CRACKED_OURA_DATA_DIR` if set |
+
+If the folder cannot be created there, the backend uses `~/.cracked_oura`.
+Nothing is created until the app starts.
+
+| File | What | Mode on macOS/Linux |
+|---|---|---|
+| the folder itself | | `0700` (owner only). Created that way; an existing default folder with a looser mode is narrowed to `0700` at start. A folder you chose with `CRACKED_OURA_DATA_DIR` that already exists keeps its mode. |
+| `oura_database.db` | all health data (SQLite) | your umask, usually `0644`, protected by the folder |
+| `oura_config.json`, `oura_dashboard.json` | settings and dashboard layout | umask, as above |
+| `backend_debug.log` | backend log | umask, as above |
+| `claude_oauth.json` | Claude access and refresh tokens | `0600`, also tightened at start if looser |
+
+**Electron log:** the app also appends a debug log to
+`cracked_oura_electron_debug.log` in your Documents folder (file paths,
+startup steps, and in the packaged app the backend's console output). Mode
+is your umask.
+
+**Ring link files** stay in `ringlink/` inside your checkout, all
+gitignored:
+
+| File | What | Mode on macOS/Linux |
+|---|---|---|
+| `oura_key.hex` | the key that unlocks your ring | `0600` |
+| `ring_bond.json` | Bluetooth bond keys | `0600` |
+| `events.jsonl`, `events.archive.jsonl`, `decoded_events.jsonl`, `battery_log.jsonl`, `export/` | raw and decoded ring data | umask |
+| `profile.json`, `baselines.json` | your profile and nightly baselines | umask |
+| `ring_status.json`, `daemon.log`, `sync.log`, lock and request files | runtime state and logs | umask |
+
+Key files written by an older version keep their old mode; run
+`chmod 600 ringlink/oura_key.hex ringlink/ring_bond.json` once. Keep the
+checkout in a folder only you can read. On Windows the modes above do not
+apply; the files rely on your user profile's permissions.
 
 ---
 
