@@ -56,12 +56,30 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Configure CORS. This is a localhost-only app and the frontend never sends
-# cookies, so a wildcard origin without credentials is both valid and safe
-# (wildcard + allow_credentials=True is rejected by browsers per the spec).
+# CORS: only the app's own pages may read the API. Binding to 127.0.0.1 does
+# not keep other websites out: any page open in the browser can fetch
+# localhost, and with a wildcard origin it could read the health data. So:
+# the Vite dev server (what Electron loads in dev) and the backend serving
+# frontend/dist itself. The packaged app loads dist/index.html from file://;
+# Electron sends no Origin from there and applies no CORS check, so it needs
+# no entry (checked with Electron 39). CRACKED_OURA_CORS_ORIGINS adds more,
+# comma-separated.
+APP_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+]
+
+
+def allowed_origins() -> list[str]:
+    extra = os.environ.get("CRACKED_OURA_CORS_ORIGINS", "")
+    return APP_ORIGINS + [o.strip() for o in extra.split(",") if o.strip()]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=allowed_origins(),
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
