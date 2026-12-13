@@ -27,8 +27,8 @@ export function ClaudeConnect() {
             const { auth_url } = await api.startClaudeAuth();
             window.open(auth_url, '_blank');
             setAuthStarted(true);
-        } catch (e: any) {
-            setError(e.message);
+        } catch (e) {
+            setError((e as Error).message);
         } finally {
             setBusy(false);
         }
@@ -42,8 +42,8 @@ export function ClaudeConnect() {
             setAuthStarted(false);
             setCode('');
             refresh();
-        } catch (e: any) {
-            setError(e.message);
+        } catch (e) {
+            setError((e as Error).message);
         } finally {
             setBusy(false);
         }
