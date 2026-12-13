@@ -150,3 +150,32 @@ def test_one_stale_value(sync_ring_in):
     from backend.src import sync_lock
     sync_ring, _ = sync_ring_in
     assert ring.LOCK_STALE_S == sync_ring.LOCK_STALE_S == sync_lock.LOCK_STALE_S
+
+
+def test_sync_while_locked_reports_busy_not_nothing(ringlink, sync_ring_in):
+    """A second sync while one holds the lock: "Sync now" gets a 409 that
+    says so, and a run started anyway (scheduler, or a race with the
+    button) leaves reason "busy" in GET /api/ring/status."""
+    rl, calls = ringlink
+    sync_ring, runs = sync_ring_in
+    assert ring.ring_status()["last_skip"] is None
+    (rl / ".sync.lock").mkdir()  # another run holds it, taken just now
+
+    with pytest.raises(HTTPException) as e:
+        ring.ring_sync()
+    assert e.value.status_code == 409
+    assert "already running" in e.value.detail
+    assert calls == []
+
+    assert sync_ring.main() == 0
+    assert runs == []
+    skip = ring.ring_status()["last_skip"]
+    assert skip["reason"] == "busy"
+    assert "another sync is running" in skip["detail"]
+    assert (rl / ".sync.lock").exists()  # the holder's lock is left alone
+
+    # Once the holder is done, the next run clears the old skip.
+    (rl / ".sync.lock").rmdir()
+    assert sync_ring.main() == 0
+    assert runs == [1]
+    assert ring.ring_status()["last_skip"] is None
