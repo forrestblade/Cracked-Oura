@@ -68,6 +68,18 @@ def test_key_never_lands_in_a_loose_leftover_tmp(tmp_path, monkeypatch):
     assert mode(key) == 0o600
 
 
+def test_overwrite_with_a_leftover_tmp_on_any_os(tmp_path):
+    # No modes here, so this also runs on Windows (CI): the leftover .tmp
+    # is removed, the O_EXCL create succeeds and os.replace overwrites the
+    # existing file.
+    key = tmp_path / "oura_key.hex"
+    key.write_text("old\n")
+    (tmp_path / "oura_key.tmp").write_text("stale")
+    write_private(key, "00112233\n")
+    assert key.read_text() == "00112233\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["oura_key.hex"]
+
+
 @posix_only
 def test_leftover_tmp_symlink_is_not_followed(tmp_path):
     # If the .tmp name is a symlink, the key must not be written through it.
