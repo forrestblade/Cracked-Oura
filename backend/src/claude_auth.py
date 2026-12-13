@@ -64,6 +64,26 @@ def _save_tokens(data: dict):
     os.replace(tmp, path)
 
 
+def secure_token_file() -> bool:
+    """Make an existing token file owner-only (0600) if its mode is looser.
+
+    Files written before _save_tokens created them 0600 keep their old mode
+    until the next refresh; the backend calls this at start. Returns True
+    if it changed the mode. POSIX modes only."""
+    if os.name != "posix":
+        return False
+    path = token_file()
+    try:
+        mode = path.stat().st_mode & 0o777
+    except FileNotFoundError:
+        return False
+    if not mode & 0o077:
+        return False
+    os.chmod(path, 0o600)
+    logger.info("Claude token file was readable by others; set to 0600")
+    return True
+
+
 def _load_tokens() -> dict | None:
     try:
         return json.loads(token_file().read_text())

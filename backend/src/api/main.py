@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from backend.src.api.routes import router
 from backend.src.api.ring import ring_router
 from backend.src.api.claude import claude_router
+from backend.src.claude_auth import secure_token_file
 from backend.src.config import config_manager
 from backend.src.database import init_db
 from backend.src.paths import get_user_data_dir
@@ -44,6 +45,7 @@ def setup_logging() -> str:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     setup_logging()
+    secure_token_file()
     config_manager.ensure()
     init_db()
     yield

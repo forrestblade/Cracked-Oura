@@ -62,3 +62,38 @@ def test_token_file_readable_by_owner_only(monkeypatch, tmp_path):
         os.umask(old)
     mode = claude_auth.token_file().stat().st_mode & 0o777
     assert mode == 0o600
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_old_loose_token_file_is_tightened(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
+    f = claude_auth.token_file()
+    f.write_text(json.dumps({"access_token": "fake-access"}))
+    f.chmod(0o644)
+    assert claude_auth.secure_token_file() is True
+    assert f.stat().st_mode & 0o777 == 0o600
+    assert json.loads(f.read_text())["access_token"] == "fake-access"
+    assert claude_auth.secure_token_file() is False
+
+
+def test_secure_token_file_without_tokens(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
+    assert claude_auth.secure_token_file() is False
+    assert not claude_auth.token_file().exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_backend_start_tightens_token_file(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from backend.src.api import main
+
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
+    f = claude_auth.token_file()
+    f.write_text("{}")
+    f.chmod(0o664)
+    monkeypatch.setattr(main, "init_db", lambda: None)
+    monkeypatch.setattr(main.config_manager, "ensure", lambda: None)
+    monkeypatch.setattr(main, "setup_logging", lambda: None)
+    with TestClient(main.app):
+        pass
+    assert f.stat().st_mode & 0o777 == 0o600
