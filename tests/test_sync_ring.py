@@ -215,17 +215,42 @@ def test_stale_lock_is_broken(sr, monkeypatch):
     assert not sr.LOCK_DIR.exists()
 
 
+def age_lock(lock, seconds):
+    old = time.time() - seconds
+    os.utime(lock, (old, old))
+
+
+def hook_first_lock_id(sr, monkeypatch, before):
+    """Run before() just before the first _lock_id() look at a held lock."""
+    real = sr._lock_id
+    state = {"done": False}
+
+    def hooked():
+        if not state["done"]:
+            state["done"] = True
+            found = real()
+            before()
+            return found
+        return real()
+
+    monkeypatch.setattr(sr, "_lock_id", hooked)
+
+
 def test_lock_released_between_mkdir_and_stat_is_taken(sr, monkeypatch):
-    """The holder finishes between our failed mkdir and the age check:
-    lock_age gives None and the run takes the free lock, no crash."""
+    """The holder finishes between our failed mkdir and the look at its
+    lock: the run takes the free lock, no crash."""
     calls = session_results(monkeypatch, 1)
     sr.LOCK_DIR.mkdir()
+    real = sr._lock_id
+    state = {"done": False}
 
-    def released(lock):
-        lock.rmdir()
-        return None
+    def released():
+        if not state["done"]:
+            state["done"] = True
+            sr.LOCK_DIR.rmdir()
+        return real()
 
-    monkeypatch.setattr(sr, "lock_age", released)
+    monkeypatch.setattr(sr, "_lock_id", released)
     assert sr.main() == 0
     assert calls == [1]
     assert not sr.LOCK_DIR.exists()
@@ -235,35 +260,77 @@ def test_stale_lock_broken_by_another_run_first(sr, monkeypatch):
     """Two runs find the same stale lock; the other one removes it first."""
     calls = session_results(monkeypatch, 1)
     sr.LOCK_DIR.mkdir()
-
-    def other_run_broke_it(lock):
-        lock.rmdir()
-        return 3600.0
-
-    monkeypatch.setattr(sr, "lock_age", other_run_broke_it)
+    age_lock(sr.LOCK_DIR, 3600)
+    hook_first_lock_id(sr, monkeypatch, sr.LOCK_DIR.rmdir)
     assert sr.main() == 0
     assert calls == [1]
+    assert not sr.LOCK_DIR.exists()
 
 
-def test_stale_lock_retaken_by_another_run_skips(sr, monkeypatch):
-    """Two runs break the same stale lock; the other one takes it again
-    before our mkdir. We skip as busy instead of crashing."""
+def test_stale_lock_retaken_before_we_break_it_is_left_alone(sr, monkeypatch):
+    """Two runs find the same stale lock. The other run breaks it and takes
+    a new lock before we get to it. We must not remove that new lock."""
     calls = session_results(monkeypatch, 1)
     lock = sr.LOCK_DIR
     lock.mkdir()
-    real_rmdir = type(lock).rmdir
+    age_lock(lock, 3600)
 
-    class Retaken(type(lock)):
-        def rmdir(self):
-            real_rmdir(self)
-            os.mkdir(self)  # the other run's mkdir
+    def other_run_breaks_and_retakes():
+        lock.rmdir()
+        lock.mkdir()
 
-    monkeypatch.setattr(sr, "LOCK_DIR", Retaken(lock))
-    monkeypatch.setattr(sr, "lock_age", lambda _lock: 3600.0)
+    hook_first_lock_id(sr, monkeypatch, other_run_breaks_and_retakes)
+    assert sr.main() == 0
+    assert calls == []
+    assert sr.read_skip()["reason"] == "busy"
+    assert lock.exists()  # the other run's lock is still there
+    assert time.time() - lock.stat().st_mtime < 60  # and it is the new one
+    assert sorted(p.name for p in lock.parent.glob(".sync.lock*")) == [".sync.lock"]
+
+
+def test_stale_lock_retaken_after_we_break_it_skips(sr, monkeypatch):
+    """We break the stale lock; the other run takes it again before our
+    mkdir. We skip as busy instead of crashing."""
+    calls = session_results(monkeypatch, 1)
+    lock = sr.LOCK_DIR
+    lock.mkdir()
+    age_lock(lock, 3600)
+    real_remove = sr._remove_lock_if
+
+    def broken_then_retaken(expected):
+        real_remove(expected)
+        lock.mkdir()  # the other run's mkdir
+
+    monkeypatch.setattr(sr, "_remove_lock_if", broken_then_retaken)
     assert sr.main() == 0
     assert calls == []
     assert sr.read_skip()["reason"] == "busy"
     assert lock.exists()  # the other run's lock is left alone
+
+
+def test_run_does_not_remove_a_lock_taken_after_its_own_was_broken(sr, monkeypatch):
+    """A run that outlives LOCK_STALE_S has its lock broken and retaken by
+    another run; at the end it must leave the other run's lock alone."""
+    lock = sr.LOCK_DIR
+
+    def slow_session():
+        lock.rmdir()  # another run breaks ours as stale ...
+        lock.mkdir()  # ... and takes its own
+        age_lock(lock, -5)  # a different mtime than ours, as in real life
+        return 1
+
+    monkeypatch.setattr(sr, "run_ring_session", slow_session)
+    assert sr.main() == 0
+    assert lock.exists()
+    assert sorted(p.name for p in lock.parent.glob(".sync.lock*")) == [".sync.lock"]
+
+
+def test_remove_lock_if_puts_back_a_different_lock(sr):
+    sr.LOCK_DIR.mkdir()
+    before = sr._lock_id()
+    sr._remove_lock_if((before[0], before[1] - 1))
+    assert sr._lock_id() == before
+    assert sorted(p.name for p in sr.LOCK_DIR.parent.glob(".sync.lock*")) == [".sync.lock"]
 
 
 # A run that finds the lock held must say so where the backend can read it;

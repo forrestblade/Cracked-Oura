@@ -15,6 +15,7 @@ import os
 import sys
 import time
 import traceback
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,7 +26,7 @@ sys.path.insert(1, str(HERE.parent))
 
 from pyexe import pid_alive  # noqa: E402,F401  (ring_daemon imports it from here)
 from backend.src.sync_lock import (  # noqa: E402
-    LOCK_STALE_S, SKIP_FILE_NAME, lock_age,
+    LOCK_STALE_S, SKIP_FILE_NAME,
 )
 
 STATUS_FILE = HERE / "ring_status.json"
@@ -242,32 +243,86 @@ def run_ring_session() -> int:
             pass
 
 
+# The lock this run holds, as (inode, mtime in ns). A lock directory is
+# never written to, so the pair names one lock: a lock taken again after it
+# was removed has a new mtime even if the inode number is reused.
+_held: tuple[int, int] | None = None
+
+
+def _lock_id() -> tuple[int, int] | None:
+    """(inode, mtime ns) of the lock directory, or None when there is none."""
+    try:
+        st = LOCK_DIR.stat()
+    except FileNotFoundError:
+        return None
+    return st.st_ino, st.st_mtime_ns
+
+
+def _remove_lock_if(expected: tuple[int, int]) -> None:
+    """Remove the lock only if it is still the one identified by `expected`.
+
+    A check followed by rmdir could remove a lock another run took in
+    between. Instead the lock is first moved aside with one atomic rename,
+    and the moved directory is compared: if it is a different lock, it goes
+    back. Only a third run taking the lock in the instant it is moved aside
+    can still get past this."""
+    aside = LOCK_DIR.with_name(
+        f"{LOCK_DIR.name}.stale-{os.getpid()}-{uuid.uuid4().hex[:8]}")
+    try:
+        LOCK_DIR.rename(aside)
+    except FileNotFoundError:
+        return  # already gone
+    try:
+        st = aside.stat()
+        moved = (st.st_ino, st.st_mtime_ns)
+    except FileNotFoundError:
+        return
+    if moved == expected:
+        aside.rmdir()
+        return
+    try:
+        aside.rename(LOCK_DIR)  # another run's lock: put it back
+    except OSError:
+        aside.rmdir()  # a third run holds the lock now; theirs stays
+
+
 def take_lock() -> bool:
     """Take the one-shot sync lock. False (with the skip recorded) when
     another run holds it. A stale lock (LOCK_STALE_S, the same limit the
     backend uses) is broken. The lock can vanish or be retaken by another
-    run between any two of these steps; neither may crash the run."""
+    run between any two of these steps; neither may crash the run or
+    remove the other run's lock."""
+    global _held
     try:
         LOCK_DIR.mkdir()
+        _held = _lock_id()
         return True
     except FileExistsError:
         pass
-    age = lock_age(LOCK_DIR)
-    if age is not None and age < LOCK_STALE_S:
-        record_skip("busy", "another sync is running "
-                    f"(lock taken {int(age)} s ago), skipping")
-        return False
-    if age is not None:  # stale; None = released since our mkdir
-        try:
-            LOCK_DIR.rmdir()
-        except FileNotFoundError:
-            pass  # another run broke it first
+    found = _lock_id()
+    if found is not None:  # None = released since our mkdir
+        age = time.time() - found[1] / 1e9
+        if age < LOCK_STALE_S:
+            record_skip("busy", "another sync is running "
+                        f"(lock taken {int(age)} s ago), skipping")
+            return False
+        _remove_lock_if(found)  # stale: break exactly that lock
     try:
         LOCK_DIR.mkdir()
+        _held = _lock_id()
         return True
     except FileExistsError:
         record_skip("busy", "another sync took the lock first, skipping")
         return False
+
+
+def release_lock() -> None:
+    """Remove this run's lock, but not one another run took after ours was
+    broken as stale."""
+    global _held
+    if _held is not None:
+        _remove_lock_if(_held)
+        _held = None
 
 
 def main():
@@ -343,7 +398,7 @@ def main():
         return 1
     finally:
         try:
-            LOCK_DIR.rmdir()
+            release_lock()
         except OSError:
             pass
 

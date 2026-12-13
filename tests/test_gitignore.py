@@ -16,6 +16,7 @@ RING_FILES = [
     "battery_log.jsonl", "ring_status.json", "ring_cursor.txt",
     "sync_skip.json", "profile.json", "baselines.json",
     "sync.log", "daemon.log", ".daemon.lock", ".sync.lock/x",
+    ".sync.lock.stale-123-abcdef12",
     "soft_reset.request", "dongle_reset.request",
     "events.tmp", "ring_status.tmp", "ring_cursor.tmp", "sync_skip.tmp",
     "daemon.log.tmp", "export/oura_export_ring.zip",
