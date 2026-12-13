@@ -36,6 +36,8 @@ jobs:
         run: npx tsc -p electron/tsconfig.json
       - name: Build
         run: npx vite build
+      - name: Electron main tests
+        run: npm run test:electron
 
   backend:
     runs-on: ubuntu-latest
