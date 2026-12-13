@@ -3,6 +3,7 @@ token values only; the real data folder is never touched."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -50,3 +51,16 @@ def test_token_file_in_the_data_folder(monkeypatch, tmp_path):
     claude_auth._save_tokens(FAKE)
     assert sorted(p.name for p in data.iterdir()) == ["claude_oauth.json"]
     assert claude_auth.get_access_token() == "fake-access"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+@pytest.mark.xfail(strict=True, reason="token file is written with the umask's mode")
+def test_token_file_readable_by_owner_only(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
+    old = os.umask(0o022)
+    try:
+        claude_auth._save_tokens(FAKE)
+    finally:
+        os.umask(old)
+    mode = claude_auth.token_file().stat().st_mode & 0o777
+    assert mode == 0o600
