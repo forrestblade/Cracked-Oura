@@ -7,7 +7,7 @@ Pipeline:
     -> decode   : decoded_events.jsonl (typed records + resolved UTC time)
     -> export   : export/oura-export/*.csv + export/oura_export_ring.zip
     -> ingest   : run Cracked-Oura's own OuraParser on the zip (its venv,
-                  its SQLite DB in %APPDATA%/CrackedOura)
+                  its SQLite DB in the app data folder, see backend/src/paths.py)
 
 Decoders vendored from LogosIsLife/open_ring (GPL-3.0) in ./openring/.
 Time resolution per open_ring PROTOCOL.md §7 (single anchor, 100 ms/tick,
@@ -491,10 +491,22 @@ def rotate_events(events_path: Path = EVENTS_FILE):
           f"{len(keep)} kept live")
 
 
+BACKEND_VENV = CRACKED / "backend" / "venv"
+BACKEND_PYTHON_ENV = "CRACKED_OURA_PYTHON"
+
+
+def backend_python() -> Path | None:
+    """Interpreter with the backend's requirements: CRACKED_OURA_PYTHON, then
+    backend/venv's own python for this OS, then the running interpreter."""
+    from pyexe import venv_python
+    return venv_python(BACKEND_VENV, BACKEND_PYTHON_ENV)
+
+
 def cmd_ingest():
-    venv_py = CRACKED / "backend" / "venv" / "Scripts" / "python.exe"
-    if not venv_py.exists():
-        sys.exit(f"Cracked-Oura venv python not found: {venv_py}")
+    venv_py = backend_python()
+    if venv_py is None or not venv_py.exists():
+        sys.exit(f"Cracked-Oura backend python not found: {venv_py} "
+                 f"(set {BACKEND_PYTHON_ENV} or create {BACKEND_VENV})")
     if not EXPORT_ZIP.exists():
         sys.exit(f"run `export` first — {EXPORT_ZIP} missing")
     code = INGEST_SNIPPET.format(cracked=CRACKED, zip=EXPORT_ZIP)

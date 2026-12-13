@@ -1,13 +1,66 @@
-"""sync_ring checks the daemon pid on any OS."""
+"""decode_events ingest and sync_ring pick interpreters/pids on any OS."""
 from __future__ import annotations
 
 import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
 
-import sync_ring
+import pytest
 
+import decode_events as de
+import sync_ring
+from test_export_csv import exported  # noqa: F401  (fixture)
+
+
+@pytest.fixture
+def no_override(monkeypatch, tmp_path):
+    monkeypatch.delenv("CRACKED_OURA_PYTHON", raising=False)
+    monkeypatch.setattr(de, "BACKEND_VENV", tmp_path / "backend-venv")
+    return tmp_path / "backend-venv"
+
+
+def test_backend_python_prefers_env(no_override, monkeypatch):
+    monkeypatch.setenv("CRACKED_OURA_PYTHON", "/opt/py/bin/python3")
+    assert de.backend_python() == Path("/opt/py/bin/python3")
+
+
+def test_backend_python_native_venv(no_override):
+    sub = ("Scripts", "python.exe") if sys.platform == "win32" else ("bin", "python")
+    exe = no_override.joinpath(*sub)
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")
+    assert de.backend_python() == exe
+
+
+def test_backend_python_falls_back_to_running(no_override):
+    assert de.backend_python() == Path(sys.executable)
+
+
+def test_ingest_missing_override_exits(no_override, monkeypatch, tmp_path):
+    monkeypatch.setenv("CRACKED_OURA_PYTHON", str(tmp_path / "nope" / "python"))
+    with pytest.raises(SystemExit) as e:
+        de.cmd_ingest()
+    assert "CRACKED_OURA_PYTHON" in str(e.value)
+
+
+def test_ingest_runs_resolved_python_end_to_end(exported, no_override,  # noqa: F811
+                                                monkeypatch, tmp_path, capsys):
+    """Real subprocess: the running interpreter (no venv) ingests the export
+    into a database in a temp data folder."""
+    data = tmp_path / "data"
+    monkeypatch.setenv("CRACKED_OURA_DATA_DIR", str(data))
+    de.cmd_ingest()
+    assert "ingested into" in capsys.readouterr().out
+    dbs = list(data.glob("*.db"))
+    assert len(dbs) == 1
+    with sqlite3.connect(dbs[0]) as con:
+        tables = [r[0] for r in con.execute(
+            "select name from sqlite_master where type='table'")]
+        counts = {t: con.execute(f'select count(*) from "{t}"').fetchone()[0]
+                  for t in tables}
+    assert sum(counts.values()) > 0
 
 
 def test_sync_ring_pid_alive_is_cross_platform():
