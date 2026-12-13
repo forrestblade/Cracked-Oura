@@ -63,6 +63,11 @@ def reset_dongle_usb() -> bool:
     created from an elevated context are NOT controllable by non-elevated
     processes (Access is denied), so the flag file is the reliable path."""
     import subprocess
+    if sys.platform != "win32":
+        # The reset task (schtasks + pnputil) exists only on Windows; waiting
+        # for it elsewhere just stalls the run for ~6 min.
+        print("[sync] dongle USB reset is Windows-only; replug the dongle")
+        return False
     flag = HERE / "dongle_reset.request"
     flag.touch()
     try:

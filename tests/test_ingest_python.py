@@ -75,3 +75,13 @@ def test_sync_ring_daemon_alive_reads_lock(monkeypatch, tmp_path):
     assert sync_ring.daemon_alive() is False
     (tmp_path / ".daemon.lock").write_text(f"{os.getpid()}\n")
     assert sync_ring.daemon_alive() is True
+
+
+def test_dongle_reset_returns_at_once_off_windows(monkeypatch, tmp_path):
+    monkeypatch.setattr(sync_ring, "HERE", tmp_path)
+    monkeypatch.setattr(sync_ring.sys, "platform", "darwin")
+    slept = []
+    monkeypatch.setattr(sync_ring.time, "sleep", slept.append)
+    assert sync_ring.reset_dongle_usb() is False
+    assert slept == []
+    assert not (tmp_path / "dongle_reset.request").exists()
