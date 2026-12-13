@@ -46,12 +46,14 @@ export function resolveDateRange({ dateRange, date, dataKey, chartType = 'area',
     }
 
     const rangeType = dateRange?.type || 'default';
-    const today = now.toISOString().split('T')[0];
+    // Local days throughout: toISOString() and new Date('yyyy-MM-dd') are
+    // UTC and land on the wrong day east or west of Greenwich.
+    const today = format(now, 'yyyy-MM-dd');
 
     switch (rangeType) {
         case 'custom':
             return {
-                startDate: dateRange?.startDate || format(subDays(new Date(date), 30), 'yyyy-MM-dd'),
+                startDate: dateRange?.startDate || format(subDays(parseISO(date), 30), 'yyyy-MM-dd'),
                 endDate: dateRange?.endDate || date
             };
         case 'relative': {
@@ -59,7 +61,7 @@ export function resolveDateRange({ dateRange, date, dataKey, chartType = 'area',
 
             let end;
             if (anchor === 'selected_date') {
-                end = new Date(date);
+                end = parseISO(date);
             } else {
                 end = now;
             }
@@ -102,7 +104,7 @@ export function resolveDateRange({ dateRange, date, dataKey, chartType = 'area',
         }
         case 'selected_day': {
             // Exactly the selected day (defaults to today) — nothing else.
-            const dayOnly = (date || now.toISOString()).split('T')[0];
+            const dayOnly = (date || today).split('T')[0];
             return { startDate: dayOnly, endDate: dayOnly };
         }
         case 'to_today':

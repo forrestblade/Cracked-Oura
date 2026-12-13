@@ -82,4 +82,27 @@ describe('resolveDateRange', () => {
         expect(range({ type: 'selected_day' }, NOON, '2026-03-01T10:00'))
             .toEqual({ startDate: '2026-03-01', endDate: '2026-03-01' });
     });
+
+    // Late evening and just after midnight: the UTC date differs from the
+    // local one west of UTC in the first case and east of it in the second.
+    const LATE = local(2026, 3, 10, 23, 30);
+    const EARLY = local(2026, 3, 10, 0, 30);
+
+    test.each([['late evening', LATE], ['just after midnight', EARLY]])('"today" is the local day (%s)', (_, now) => {
+        expect(range({ type: 'last_30' }, now)).toEqual({ startDate: '2026-02-08', endDate: '2026-03-10' });
+        expect(range({ type: 'last_90' }, now)).toEqual({ startDate: '2025-12-10', endDate: '2026-03-10' });
+        expect(range({ type: 'to_today' }, now)).toEqual({ startDate: '2026-02-08', endDate: '2026-03-10' });
+        expect(range(undefined, now)).toEqual({ startDate: '2026-03-03', endDate: '2026-03-10' });
+        expect(range({ type: 'selected_day' }, now, '')).toEqual({ startDate: '2026-03-10', endDate: '2026-03-10' });
+    });
+
+    test('a relative range on the selected date ends on that local day', () => {
+        expect(range({ type: 'relative', value: 7, unit: 'days', anchor: 'selected_date' }, NOON, '2026-01-20'))
+            .toEqual({ startDate: '2026-01-13', endDate: '2026-01-20' });
+    });
+
+    test('a custom range without a start begins 30 local days before the selected date', () => {
+        expect(range({ type: 'custom' }, NOON, '2026-01-20'))
+            .toEqual({ startDate: '2025-12-21', endDate: '2026-01-20' });
+    });
 });
