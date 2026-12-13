@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { format } from 'date-fns';
-import RGL, { WidthProvider } from 'react-grid-layout/legacy';
+import RGL, { WidthProvider, type Layout } from 'react-grid-layout/legacy';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
 import { WidgetCard } from './WidgetCard';
@@ -17,9 +17,9 @@ const GridLayout = WidthProvider(RGL);
 
 interface DashboardGridProps {
     widgets: WidgetInstance[];
-    layout: any[];
+    layout: Layout;
     isEditing: boolean;
-    onLayoutChange: (layout: any[]) => void;
+    onLayoutChange: (layout: Layout) => void;
     onEditWidget?: (widget: WidgetInstance) => void;
     onWidgetChange?: (widget: WidgetInstance) => void;
     onDeleteWidget?: (widgetId: string) => void;
@@ -58,7 +58,7 @@ export function DashboardGrid({
                     rowHeight={60}
                     isDraggable={isEditing}
                     isResizable={isEditing}
-                    onLayoutChange={onLayoutChange as any}
+                    onLayoutChange={onLayoutChange}
                     margin={[16, 16]}
                     containerPadding={[16, 16]}
                     draggableHandle=".drag-handle"

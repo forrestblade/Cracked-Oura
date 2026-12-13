@@ -1,3 +1,5 @@
+import type { Layout } from 'react-grid-layout/legacy';
+
 export interface WidgetConfig {
     color?: string;
     showLegend?: boolean;
@@ -39,5 +41,5 @@ export interface Dashboard {
     id: string;
     name: string;
     widgets: WidgetInstance[];
-    layout: any[];
+    layout: Layout;
 }

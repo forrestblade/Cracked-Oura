@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
 import type { WidgetInstance, Dashboard } from '@/types';
+import type { Layout } from 'react-grid-layout/legacy';
 import { useOuraData } from '@/hooks/useOuraData';
 import { useDashboardPersistence } from '@/hooks/useDashboardPersistence';
 import { format } from 'date-fns';
@@ -27,7 +28,7 @@ interface DashboardContextType {
 
     // Layout/Widget State (for active dashboard)
     widgets: WidgetInstance[];
-    layout: any[];
+    layout: Layout;
     updateActiveDashboard: (updates: Partial<Dashboard>) => void;
 
     // UI State
