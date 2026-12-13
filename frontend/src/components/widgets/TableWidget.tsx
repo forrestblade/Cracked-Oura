@@ -3,7 +3,7 @@ import { format, parseISO } from "date-fns";
 import { cn } from "@/lib/utils";
 
 interface TableWidgetProps {
-    data: any[];
+    data: Record<string, unknown>[];
     dataKeys: string[];
     selectedDate?: string;
 }
@@ -15,7 +15,7 @@ export function TableWidget({ data, dataKeys, selectedDate }: TableWidgetProps) 
 
         // Check timestamp match
         if (row.timestamp) {
-            const rowDate = row.timestamp.split('T')[0];
+            const rowDate = (row.timestamp as string).split('T')[0];
             return rowDate === selectedDate;
         }
         // Check date/day match
@@ -40,9 +40,9 @@ export function TableWidget({ data, dataKeys, selectedDate }: TableWidgetProps) 
         : Object.keys(selectedRow).filter(k => !['timestamp', 'date', 'day', 'id'].includes(k));
 
     // Helper to get nested value
-    const getValue = (obj: any, path: string) => {
+    const getValue = (obj: Record<string, unknown>, path: string): unknown => {
         if (obj[path] !== undefined) return obj[path];
-        return path.split('.').reduce((acc, part) => acc && acc[part], obj);
+        return path.split('.').reduce<unknown>((acc, part) => acc && (acc as Record<string, unknown>)[part], obj);
     };
 
     // Helper to format key to Title Case
@@ -75,7 +75,7 @@ export function TableWidget({ data, dataKeys, selectedDate }: TableWidgetProps) 
     };
 
     // Helper to format value based on key context
-    const formatValue = (val: any, key: string) => {
+    const formatValue = (val: unknown, key: string) => {
         const k = key.toLowerCase();
 
         if (val === null || val === undefined) return '-';
@@ -108,7 +108,8 @@ export function TableWidget({ data, dataKeys, selectedDate }: TableWidgetProps) 
             return val.toLocaleString(undefined, { maximumFractionDigits: 2 });
         }
 
-        return val.toString();
+        // String() gives the same text as toString() for any JSON value.
+        return String(val);
     };
 
     return (

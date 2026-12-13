@@ -28,7 +28,7 @@ ChartJS.register(
 );
 
 interface TrendChartCanvasProps {
-    data: any[];
+    data: Record<string, unknown>[];
     dataKey?: string;
     dataKeys?: string[];
     title: string;

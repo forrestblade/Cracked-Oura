@@ -22,7 +22,7 @@ ChartJS.register(
 );
 
 interface BarChartCanvasProps {
-    data: any[];
+    data: Record<string, unknown>[];
     dataKey: string;
     categoryKey?: string;
     color?: string;

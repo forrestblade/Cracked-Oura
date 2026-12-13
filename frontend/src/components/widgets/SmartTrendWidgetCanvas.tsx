@@ -179,7 +179,7 @@ export function SmartTrendWidgetCanvas({ widget, date, chartType = 'area' }: Sma
         const endMs = new Date(windowEnd).getTime();
         return {
             ...processedData,
-            data: processedData.data.filter((p: any) => {
+            data: processedData.data.filter((p) => {
                 const t = new Date(p.date).getTime();
                 return !isNaN(t) && t >= startMs && t <= endMs;
             })
