@@ -50,7 +50,7 @@ interface DashboardContextType {
     // Data State
     selectedDate: Date;
     setSelectedDate: (date: Date) => void;
-    data: any;
+    data: ReturnType<typeof useOuraData>;
 }
 
 const DashboardContext = createContext<DashboardContextType | undefined>(undefined);

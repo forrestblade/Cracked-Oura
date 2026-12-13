@@ -24,7 +24,7 @@ interface DashboardGridProps {
     onWidgetChange?: (widget: WidgetInstance) => void;
     onDeleteWidget?: (widgetId: string) => void;
 
-    data?: any;
+    data?: unknown;
     selectedDate: Date;
 }
 

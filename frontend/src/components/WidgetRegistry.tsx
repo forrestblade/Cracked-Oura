@@ -8,19 +8,19 @@ import type { WidgetInstance } from '@/types';
 
 interface WidgetRegistryProps {
     widget: WidgetInstance;
-    data?: any;
+    data?: unknown;
     date?: string;
     onUpdate?: (updates: Partial<WidgetInstance>) => void;
 }
 
 export const WidgetRegistry = ({ widget, data, date, onUpdate }: WidgetRegistryProps) => {
     // Helper to resolve dot notation
-    const resolveData = (path: string) => {
+    const resolveData = (path: string): unknown => {
         if (!path || path === 'root') return data;
         const keys = path?.split('.') || [];
         let value = data;
         for (const key of keys) {
-            value = value?.[key];
+            value = (value as Record<string, unknown> | null | undefined)?.[key];
         }
         return value;
     };
@@ -46,7 +46,8 @@ export const WidgetRegistry = ({ widget, data, date, onUpdate }: WidgetRegistryP
                 />
             );
         case 'metric': {
-            const metricValue = resolveData(widget.config.dataKey || '') || 0;
+            // A metric path points at a number (or, rarely, a string).
+            const metricValue = (resolveData(widget.config.dataKey || '') || 0) as number | string;
             const metricLabel = widget.title || widget.config.dataKey || 'Metric';
 
             // Special formatting for duration (if dataKey contains 'total' or 'duration')
@@ -54,8 +55,9 @@ export const WidgetRegistry = ({ widget, data, date, onUpdate }: WidgetRegistryP
             let unit = widget.config.unit;
 
             if (widget.config.dataKey?.includes('sleep.total') || widget.config.dataKey?.includes('duration')) {
-                const hours = Math.floor(metricValue / 60);
-                const mins = metricValue % 60;
+                const minutes = metricValue as number;
+                const hours = Math.floor(minutes / 60);
+                const mins = minutes % 60;
                 displayValue = `${hours}h ${mins}m`;
                 unit = ""; // Unit is built-in
             }
@@ -74,7 +76,7 @@ export const WidgetRegistry = ({ widget, data, date, onUpdate }: WidgetRegistryP
 
             // If data is an object (raw contributors), format it for Bar Chart (Static)
             // BUT check if it's actually an intraday object (has 'items' array) - if so, let SmartTrendWidget handle it
-            const isIntradayObject = barData && typeof barData === 'object' && Array.isArray((barData as any).items);
+            const isIntradayObject = barData && typeof barData === 'object' && Array.isArray((barData as { items?: unknown }).items);
 
             if (barData && !Array.isArray(barData) && typeof barData === 'object' && !isIntradayObject) {
                 barData = Object.entries(barData).map(([key, value]) => ({

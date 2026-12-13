@@ -14,7 +14,8 @@ export interface WidgetConfig {
         unit?: 'days' | 'weeks' | 'months' | 'hours' | 'minutes' | 'years';
         anchor?: 'today' | 'selected_date';
     };
-    [key: string]: any;
+    unit?: string;
+    [key: string]: unknown;
 }
 
 export type DateRange = NonNullable<WidgetConfig['dateRange']>;
