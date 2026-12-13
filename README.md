@@ -181,7 +181,8 @@ Notes:
 
 You need:
 
-- Git, and Node.js 22 or newer with npm (CI uses 22).
+- Git, and Node.js 22.12 or newer with npm (CI uses 22; Vite and Vitest
+  need 22.12).
 - Python 3.13 for the backend.
 - For the ring link only: Windows with Git Bash, Python 3.10 (the dongle
   driver, `pc-ble-driver-py` 0.17.0, has no wheels for newer Pythons), and
