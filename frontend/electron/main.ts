@@ -2,6 +2,7 @@ import { app, BrowserWindow, Tray, Menu, nativeImage } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { spawn, ChildProcess } from 'child_process';
+import { resolveDevPython } from './python';
 
 let mainWindow: BrowserWindow | null;
 let pythonProcess: ChildProcess | null = null;
@@ -136,18 +137,8 @@ function getPythonPath(): string {
         return possiblePath;
     }
 
-    // Development: Use local venv
-    // Check standard locations
-    const venvRoot = path.join(__dirname, '../../backend/venv');
-    const binPath = path.join(venvRoot, 'bin', 'python'); // Mac/Linux
-    const scriptsPath = path.join(venvRoot, 'Scripts', 'python.exe'); // Windows
-
-    // We can't easily check file existence synchronously in specific setups without 'fs', 
-    // but we can try to rely on platform.
-    if (process.platform === 'win32') {
-        return scriptsPath;
-    }
-    return binPath;
+    // Development: backend/venv's python, CRACKED_OURA_PYTHON, or PATH
+    return resolveDevPython({ venvRoot: path.join(__dirname, '../../backend/venv') });
 }
 
 // Debug logging helper

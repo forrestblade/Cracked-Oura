@@ -13,6 +13,7 @@
     "build:backend": "cd ../backend && { test -x venv/Scripts/python.exe && venv/Scripts/python.exe -m PyInstaller --noconfirm build.spec || ./venv/bin/python -m PyInstaller --noconfirm build.spec; }",
     "build": "node -e \"require('fs').rmSync('dist', {recursive: true, force: true})\" && npm run build:backend && tsc -b && vite build && tsc -p electron/tsconfig.json && echo '{\"type\":\"commonjs\"}' > dist-electron/package.json && electron-builder",
     "lint": "eslint .",
+    "test:electron": "tsc -p electron/tsconfig.json && echo '{\"type\":\"commonjs\"}' > dist-electron/package.json && node --test tests/electron-python.test.cjs",
     "preview": "vite preview"
   },
   "build": {
