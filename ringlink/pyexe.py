@@ -13,7 +13,8 @@ from typing import Mapping
 
 def venv_python(venv_dir: Path, env_var: str | None = None, *,
                 environ: Mapping[str, str] | None = None,
-                platform: str | None = None) -> Path | None:
+                platform: str | None = None,
+                fallback: bool = True) -> Path | None:
     """Pick the Python interpreter for a helper process.
 
     Order: the `env_var` override if it is set, then the venv's own
@@ -21,6 +22,9 @@ def venv_python(venv_dir: Path, env_var: str | None = None, *,
     elsewhere) if it exists, then the interpreter running this code. A frozen
     (PyInstaller) build has no usable sys.executable for scripts, so there
     the last step is skipped and None means "no interpreter found".
+    With fallback=False the last step is always skipped, for callers that
+    need packages only the venv has (BLE driver, pandas): the running
+    interpreter would start the script and then fail.
     """
     environ = os.environ if environ is None else environ
     platform = sys.platform if platform is None else platform
@@ -33,6 +37,8 @@ def venv_python(venv_dir: Path, env_var: str | None = None, *,
         candidate = venv_dir / "bin" / "python"
     if candidate.exists():
         return candidate
+    if not fallback:
+        return None
     if getattr(sys, "frozen", False) or not sys.executable:
         return None
     return Path(sys.executable)

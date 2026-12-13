@@ -40,6 +40,16 @@ def native_venv_python(venv: Path) -> Path:
     return venv / "bin" / "python"
 
 
+@pytest.fixture
+def ring_venv(ringlink):
+    """A ring set up for sync: ringlink/venv310 has its python."""
+    rl, _ = ringlink
+    exe = native_venv_python(rl / "venv310")
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")
+    return exe
+
+
 def test_sync_uses_native_venv_python(ringlink):
     rl, calls = ringlink
     exe = native_venv_python(rl / "venv310")
@@ -72,10 +82,17 @@ def test_sync_env_override_missing_is_unavailable(ringlink, monkeypatch, tmp_pat
     assert calls == []
 
 
-def test_sync_without_venv_uses_running_python(ringlink):
+def test_without_venv_or_override_ring_is_unavailable(ringlink, monkeypatch):
+    # No ring set up (no venv310, no RINGLINK_PYTHON): the backend's own
+    # python has no BLE driver, so no indicator and no Sync button.
     rl, calls = ringlink
-    ring.ring_sync()
-    assert calls[0][0][0] == sys.executable
+    monkeypatch.delenv("RINGLINK_PYTHON", raising=False)
+    assert ring.ringlink_python() is None
+    assert ring.ring_status()["available"] is False
+    with pytest.raises(HTTPException) as e:
+        ring.ring_sync()
+    assert e.value.status_code == 503
+    assert calls == []
 
 
 def test_sync_frozen_without_venv_is_unavailable(ringlink, monkeypatch):
@@ -87,7 +104,7 @@ def test_sync_frozen_without_venv_is_unavailable(ringlink, monkeypatch):
     assert calls == []
 
 
-def test_daemon_lock_with_live_pid_short_circuits(ringlink):
+def test_daemon_lock_with_live_pid_short_circuits(ringlink, ring_venv):
     rl, calls = ringlink
     (rl / ".daemon.lock").write_text(f"{os.getpid()}\n")
     msg = ring.ring_sync()["message"]
@@ -95,7 +112,7 @@ def test_daemon_lock_with_live_pid_short_circuits(ringlink):
     assert calls == []
 
 
-def test_daemon_lock_with_dead_pid_is_ignored(ringlink):
+def test_daemon_lock_with_dead_pid_is_ignored(ringlink, ring_venv):
     rl, calls = ringlink
     (rl / ".daemon.lock").write_text("999999999\n")
     assert ring.ring_sync() == {"message": "sync started"}
@@ -129,8 +146,8 @@ def age_lock(lock: Path, seconds: float) -> None:
 
 
 @pytest.mark.parametrize("offset", [-30, 30])
-def test_backend_and_sync_ring_agree_on_a_stale_lock(ringlink, sync_ring_in,
-                                                     offset):
+def test_backend_and_sync_ring_agree_on_a_stale_lock(ringlink, ring_venv,
+                                                     sync_ring_in, offset):
     """Whatever the lock's age, either the backend refuses (409) or the sync
     it spawns breaks the lock and runs. Never "sync started" and a skip."""
     rl, calls = ringlink
@@ -152,7 +169,8 @@ def test_one_stale_value(sync_ring_in):
     assert ring.LOCK_STALE_S == sync_ring.LOCK_STALE_S == sync_lock.LOCK_STALE_S
 
 
-def test_sync_while_locked_reports_busy_not_nothing(ringlink, sync_ring_in):
+def test_sync_while_locked_reports_busy_not_nothing(ringlink, ring_venv,
+                                                   sync_ring_in):
     """A second sync while one holds the lock: "Sync now" gets a 409 that
     says so, and a run started anyway (scheduler, or a race with the
     button) leaves reason "busy" in GET /api/ring/status."""

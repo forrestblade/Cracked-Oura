@@ -40,8 +40,13 @@ RINGLINK_PYTHON_ENV = "RINGLINK_PYTHON"
 
 
 def ringlink_python() -> Path | None:
-    """Interpreter for sync_ring.py, resolved per call (env may change)."""
-    return venv_python(RINGLINK_VENV, RINGLINK_PYTHON_ENV)
+    """Interpreter for sync_ring.py, resolved per call (env may change).
+
+    Only RINGLINK_PYTHON or venv310's own python: the backend's interpreter
+    has no BLE dongle driver, and counting it would show the ring indicator
+    and Sync button to everyone who only imports Oura export ZIPs.
+    """
+    return venv_python(RINGLINK_VENV, RINGLINK_PYTHON_ENV, fallback=False)
 
 
 def _sync_available() -> bool:

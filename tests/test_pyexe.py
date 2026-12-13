@@ -79,6 +79,20 @@ def test_frozen_build_does_not_fall_back(mod, tmp_path, monkeypatch):
                            platform="linux") is None
 
 
+def test_no_fallback_returns_none_without_venv(mod, tmp_path):
+    assert mod.venv_python(tmp_path / "venv", "X_PY", environ={},
+                           platform="linux", fallback=False) is None
+
+
+def test_no_fallback_still_uses_venv_and_override(mod, tmp_path):
+    exe = make(tmp_path / "venv" / "bin" / "python")
+    assert mod.venv_python(tmp_path / "venv", "X_PY", environ={},
+                           platform="linux", fallback=False) == exe
+    assert mod.venv_python(tmp_path / "none", "X_PY",
+                           environ={"X_PY": "/opt/py"}, platform="linux",
+                           fallback=False) == Path("/opt/py")
+
+
 def test_pid_alive_own_process(mod):
     assert mod.pid_alive(os.getpid()) is True
 
