@@ -242,24 +242,42 @@ def run_ring_session() -> int:
             pass
 
 
+def take_lock() -> bool:
+    """Take the one-shot sync lock. False (with the skip recorded) when
+    another run holds it. A stale lock (LOCK_STALE_S, the same limit the
+    backend uses) is broken. The lock can vanish or be retaken by another
+    run between any two of these steps; neither may crash the run."""
+    try:
+        LOCK_DIR.mkdir()
+        return True
+    except FileExistsError:
+        pass
+    age = lock_age(LOCK_DIR)
+    if age is not None and age < LOCK_STALE_S:
+        record_skip("busy", "another sync is running "
+                    f"(lock taken {int(age)} s ago), skipping")
+        return False
+    if age is not None:  # stale; None = released since our mkdir
+        try:
+            LOCK_DIR.rmdir()
+        except FileNotFoundError:
+            pass  # another run broke it first
+    try:
+        LOCK_DIR.mkdir()
+        return True
+    except FileExistsError:
+        record_skip("busy", "another sync took the lock first, skipping")
+        return False
+
+
 def main():
     # The persistent daemon (ring_daemon.py) owns the dongle while alive —
     # a one-shot sync would fight it over the serial port and the link.
     if daemon_alive():
         print("ring daemon is running — one-shot sync skipped")
         return 0
-    try:
-        LOCK_DIR.mkdir()
-    except FileExistsError:
-        # A stale lock (LOCK_STALE_S, the same limit the backend uses) is
-        # broken; otherwise a sync is already running.
-        age = lock_age(LOCK_DIR)
-        if age is not None and age < LOCK_STALE_S:
-            record_skip("busy", "another sync is running "
-                        f"(lock taken {int(age)} s ago), skipping")
-            return 0
-        LOCK_DIR.rmdir()
-        LOCK_DIR.mkdir()
+    if not take_lock():
+        return 0
     clear_skip()  # a skip reported before this run is no longer news
 
     try:

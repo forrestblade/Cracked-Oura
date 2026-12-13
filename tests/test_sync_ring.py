@@ -215,6 +215,57 @@ def test_stale_lock_is_broken(sr, monkeypatch):
     assert not sr.LOCK_DIR.exists()
 
 
+def test_lock_released_between_mkdir_and_stat_is_taken(sr, monkeypatch):
+    """The holder finishes between our failed mkdir and the age check:
+    lock_age gives None and the run takes the free lock, no crash."""
+    calls = session_results(monkeypatch, 1)
+    sr.LOCK_DIR.mkdir()
+
+    def released(lock):
+        lock.rmdir()
+        return None
+
+    monkeypatch.setattr(sr, "lock_age", released)
+    assert sr.main() == 0
+    assert calls == [1]
+    assert not sr.LOCK_DIR.exists()
+
+
+def test_stale_lock_broken_by_another_run_first(sr, monkeypatch):
+    """Two runs find the same stale lock; the other one removes it first."""
+    calls = session_results(monkeypatch, 1)
+    sr.LOCK_DIR.mkdir()
+
+    def other_run_broke_it(lock):
+        lock.rmdir()
+        return 3600.0
+
+    monkeypatch.setattr(sr, "lock_age", other_run_broke_it)
+    assert sr.main() == 0
+    assert calls == [1]
+
+
+def test_stale_lock_retaken_by_another_run_skips(sr, monkeypatch):
+    """Two runs break the same stale lock; the other one takes it again
+    before our mkdir. We skip as busy instead of crashing."""
+    calls = session_results(monkeypatch, 1)
+    lock = sr.LOCK_DIR
+    lock.mkdir()
+    real_rmdir = type(lock).rmdir
+
+    class Retaken(type(lock)):
+        def rmdir(self):
+            real_rmdir(self)
+            os.mkdir(self)  # the other run's mkdir
+
+    monkeypatch.setattr(sr, "LOCK_DIR", Retaken(lock))
+    monkeypatch.setattr(sr, "lock_age", lambda _lock: 3600.0)
+    assert sr.main() == 0
+    assert calls == []
+    assert sr.read_skip()["reason"] == "busy"
+    assert lock.exists()  # the other run's lock is left alone
+
+
 # A run that finds the lock held must say so where the backend can read it;
 # printing to sync.log alone left "Sync now" doing nothing with no reason.
 def test_skip_on_held_lock_records_why(sr, monkeypatch):
