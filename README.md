@@ -18,10 +18,12 @@ subscription.
 
 Three parts, which you can set up separately:
 
-- **Dashboard** (`frontend/` + `backend/`): runs on Windows, macOS and Linux.
-  Without a ring you can still load an Oura cloud export ZIP.
+- **Dashboard** (`frontend/` + `backend/`): used on Windows and macOS;
+  it builds and its tests pass on Linux. Without a ring you can still load
+  an Oura cloud export ZIP.
 - **Ring link** (`ringlink/`): needs an nRF52840 dongle and, today, Windows.
-- **Tests**: run anywhere, need no ring, dongle or login.
+- **Tests**: need no ring, dongle or login; CI runs them on Linux and
+  macOS.
 
 Licence: not yet chosen (see [Licensing](#licensing--disclaimer)).
 
@@ -173,7 +175,7 @@ Notes:
 - The shell helpers (`sync_dashboard.sh`, `flash_dongle.sh`,
   `install_*task.sh`) and the USB dongle reset stay Windows-only; elsewhere a
   wedged dongle has to be replugged by hand.
-- Tests run on all three; see [Tests](#tests).
+- Tests: see [Tests](#tests). CI covers Linux and macOS, not Windows.
 
 ## Set up
 
