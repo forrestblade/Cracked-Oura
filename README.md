@@ -112,11 +112,44 @@ Full credits and licensing details: **[ATTRIBUTION.md](ATTRIBUTION.md)** and
   `connectivity_4.1.4_usb_with_s132_5.1.0` firmware (ships inside the
   `pc-ble-driver-py` wheel; `ringlink/flash_dongle.sh` flashes it after you
   press the dongle's RESET button to enter the DFU bootloader).
-- Windows + Git Bash (current dev environment; the Python pipeline itself is
-  portable in principle).
+- Windows + Git Bash for the ring link itself (see [Platform](#platform);
+  the dashboard, API and decode pipeline also run on macOS and Linux).
 
 > A plain USB Bluetooth adapter is **not** enough for this code path — the
 > client speaks the Nordic connectivity serial protocol, not the OS BLE stack.
+
+## Platform
+
+What runs where today:
+
+| Part | Windows | macOS | Linux |
+|---|---|---|---|
+| Dashboard: `frontend/` (`npm ci`, `tsc`, `vite build`) | yes (dev machine) | yes, checked | CI job (ubuntu-latest) |
+| API: `backend/` (FastAPI + SQLite, Python 3.13) | yes (dev machine) | yes, checked | CI job (ubuntu-latest) |
+| `ringlink/` decode, export and analysis (`decode_events.py`, `ring_analysis.py`) | yes | yes, unit tests | yes, unit tests |
+| `ringlink/` BLE client and daemon (`oura_ring.py`, `ring_daemon.py`, `sync_ring.py`) | yes, with the nRF52840 dongle | not tested | not tested |
+| Scheduled Task, dongle reset and flash helpers (`install_task.sh`, `install_dongle_reset_task.sh`, `*.ps1`, `flash_dongle.sh`, `sync_dashboard.sh`) | yes (Git Bash + PowerShell) | no | no |
+
+Notes:
+
+- The npm scripts use POSIX shell syntax. On Windows, point npm at Git Bash
+  once in your own user config:
+  `npm config set script-shell "C:\Program Files\Git\bin\bash.exe"`.
+  The repo's `frontend/.npmrc` no longer sets it, so macOS and Linux work
+  with npm's defaults.
+- The backend keeps its data (database, config, log, Claude tokens) in
+  `%APPDATA%\CrackedOura` on Windows, `~/Library/Application Support/CrackedOura`
+  on macOS and `~/.local/share/CrackedOura` on Linux. Set
+  `CRACKED_OURA_DATA_DIR` to use another folder. Nothing is created until the
+  app starts; importing the backend writes nothing.
+- Several paths are still Windows venv layouts (`venv310/Scripts/python.exe`
+  in `backend/src/api/ring.py` and the shell helpers,
+  `backend/venv/Scripts/python.exe` in `decode_events.py ingest`). On other
+  systems the "Sync now" button and `decode_events.py ingest` need those
+  paths adjusted.
+- Tests: `pip install -r backend/requirements.txt && pytest` from the repo
+  root (Python 3.13). CI runs them plus the frontend type-check and build
+  (`.github/workflows/ci.yml`).
 
 ## Quick start
 
@@ -166,6 +199,7 @@ frontend/    Electron + React + TypeScript + Tailwind (upstream base + fixes)
 backend/     FastAPI + SQLite (+ /api/ring/*, Claude OAuth analyst)
 ringlink/    The BLE pipeline: client, vendored decoders (GPL-3.0), sync, task installer
 docs/notes/  Engineering log and session handoff notes
+tests/       pytest suite on synthetic frames (no ring needed)
 ```
 
 ## Licensing & disclaimer
