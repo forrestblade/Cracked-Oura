@@ -340,3 +340,11 @@ def test_blank_ids_get_their_own_id(session, tmp_path):
         ids = [r.id for r in rows(session, model)]
         assert len(ids) == 2, model.__tablename__
         assert all(len(i) == 36 for i in ids), model.__tablename__
+
+
+def test_utf8_bom_does_not_hide_the_first_column(base, tmp_path):
+    """Excel and other Windows tools save CSVs with a BOM; the first header
+    then read as '\\ufeffid' and the id column was lost."""
+    p = write(tmp_path / "workout.csv", "id;day\nW1;2026-01-01\n", encoding="utf-8-sig")
+    df = base._read_csv_robust(str(p))
+    assert df.columns.tolist() == ["id", "day"] and df["id"][0] == "W1"
