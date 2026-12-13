@@ -282,10 +282,13 @@ def query_data(
             value_expr = column
 
         # Determine Date Column (Day vs Timestamp)
+        # getattr: the models share no base class that declares these.
         if domain in ["heart_rate", "temperature", "ring_battery"]:
-            date_col = model.timestamp
+            date_col = getattr(model, "timestamp")
         else:
-            date_col = model.day if hasattr(model, "day") else model.timestamp
+            date_col = (
+                model.day if hasattr(model, "day") else getattr(model, "timestamp")
+            )
 
         query = select(date_col, value_expr).order_by(date_col)
 
