@@ -173,15 +173,7 @@ Notes:
 - The shell helpers (`sync_dashboard.sh`, `flash_dongle.sh`,
   `install_*task.sh`) and the USB dongle reset stay Windows-only; elsewhere a
   wedged dongle has to be replugged by hand.
-- Tests: `pip install -r backend/requirements.txt && pytest` from the repo
-  root (Python 3.13), and `npm run test:electron` in `frontend/`. The suite
-  needs no ring, dongle or login: it covers BLE framing and decoders, time
-  resolution, the CSV export, ingestion into SQLite, `sync_ring.py`'s status,
-  locks and error reporting, the daemon lock, `/api/ring/*` and `sync.log`,
-  and the data-folder and config handling. The BLE session itself
-  (`oura_ring.py`, `ring_daemon.py`'s connected loop) is not covered. CI runs
-  the Python tests on Linux and macOS plus the frontend type-check and build
-  (`.github/workflows/ci.yml`).
+- Tests run on all three; see [Tests](#tests).
 
 ## Set up
 
@@ -375,10 +367,51 @@ frontend/    Electron + React + TypeScript + Tailwind (upstream base + fixes)
 backend/     FastAPI + SQLite (+ /api/ring/*, Claude OAuth analyst)
 ringlink/    The BLE pipeline: client, vendored decoders (GPL-3.0), sync, task installer
 docs/notes/  Engineering log and session handoff notes
-tests/       pytest suite on synthetic frames (no ring needed)
+tests/       pytest suite on synthetic frames and temp folders (no ring needed)
 ```
 
+## Tests
+
+The tests need no ring, dongle or login. After the setup steps above, from
+the repo root:
+
+```bash
+# Backend and ring link (Python 3.13; dev requirements add mypy and its stubs)
+backend/venv/bin/python -m pip install -r backend/requirements-dev.txt
+backend/venv/bin/python -m pytest -q
+backend/venv/bin/python -m flake8 --select=F backend/src tests
+backend/venv/bin/python -m mypy
+
+# Frontend
+cd frontend
+npx eslint . --max-warnings 0
+npx tsc -b
+npx tsc -p electron/tsconfig.json
+npx vite build
+npm run test:electron
+```
+
+The Python suite (`tests/`, about a minute) covers BLE framing and
+decoders, time resolution, the CSV export, ingestion into SQLite,
+`sync_ring.py`'s status, locks and error reporting, the daemon lock, the
+API (`/api/ring/*`, `/api/query`, the ZIP upload, CORS), the Claude token
+file, and the data-folder and config handling. `mypy` checks
+`backend/src` only (`mypy.ini`). `npm run test:electron` tests how Electron
+picks the backend's Python.
+
+Not covered: the live Bluetooth session (`oura_ring.py`, the connected loop
+of `ring_daemon.py`), the Windows helper scripts, and the React components
+(there is no frontend unit-test runner yet).
+
+CI (`.github/workflows/ci.yml`) runs all of the above: the frontend on
+Ubuntu with Node 22, the Python checks on Ubuntu and macOS with Python 3.13.
+Windows is not in CI.
+
 ## Licensing & disclaimer
+
+- **Licence: not yet chosen.** There is no LICENSE file yet for the code
+  outside `ringlink/openring/`. Upstream EIrno/Cracked-Oura has none
+  either.
 
 - `ringlink/openring/` is vendored from LogosIsLife/open_ring under
   **GPL-3.0**; that code and the `ringlink/` derivatives of it remain
