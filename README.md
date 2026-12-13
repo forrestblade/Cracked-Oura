@@ -409,17 +409,27 @@ API (`/api/ring/*`, `/api/query`, the ZIP upload, CORS and the
 Origin/Host check), the analyst's tool-call reports, the Claude token
 file, and the data-folder and config handling. `mypy` checks
 `backend/src` only (`mypy.ini`). `npm run test:electron` tests how Electron
-picks the backend's Python. `npm run test:unit` checks that the chat's SQL
-preview reads what the analyst sends; it and the Python test share
-`frontend/tests/fixtures/analyst-thoughts.json`.
+picks the backend's Python. `npm run test:unit` runs the Vitest suite in
+`frontend/tests/*.test.ts` (Node 22.12 or newer):
+
+- `data-processing.test.ts`: how the trend charts turn `/api/query` rows
+  into points (missing days, the intraday time grid, week/month/year
+  averages, and rows with missing dates, bad timestamps or non-numeric
+  values).
+- `thoughts.test.ts`: the chat's SQL preview reads what the analyst
+  sends; it and the Python test share
+  `frontend/tests/fixtures/analyst-thoughts.json`.
+
+The chart helpers read dates in local time, so run the suite in another
+zone too, for example `TZ=Pacific/Auckland npm run test:unit`.
 
 Not covered: the live Bluetooth session (`oura_ring.py`, the connected loop
 of `ring_daemon.py`), the Windows helper scripts, and the React components
-themselves (the frontend unit tests, run with Vitest, cover plain
-TypeScript helpers only).
+themselves (the frontend unit tests cover plain TypeScript helpers only).
 
 CI (`.github/workflows/ci.yml`) runs all of the above: the frontend on
-Ubuntu with Node 22, the Python checks on Ubuntu and macOS with Python 3.13.
+Ubuntu with Node 22 (the unit tests in UTC, Los Angeles and Auckland
+time), the Python checks on Ubuntu and macOS with Python 3.13.
 Windows is not in CI.
 
 ## Licensing & disclaimer
