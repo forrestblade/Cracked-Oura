@@ -175,7 +175,8 @@ Notes:
 - The shell helpers (`sync_dashboard.sh`, `flash_dongle.sh`,
   `install_*task.sh`) and the USB dongle reset stay Windows-only; elsewhere a
   wedged dongle has to be replugged by hand.
-- Tests: see [Tests](#tests). CI covers Linux and macOS, not Windows.
+- Tests: see [Tests](#tests). CI covers Linux and macOS; on Windows only
+  the sync lock and key-file tests.
 
 ## Set up
 
@@ -436,7 +437,8 @@ picks the backend's Python. `npm run test:unit` runs the Vitest suite in
   date-range setting (local "today", rolling hour and minute windows
   across midnight, ranges anchored on the selected date).
 - `thoughts.test.ts`: the chat's SQL preview reads what the analyst
-  sends; it and the Python test share
+  sends and says which queries were refused or failed; it and the Python
+  test share
   `frontend/tests/fixtures/analyst-thoughts.json`.
 
 The chart helpers read dates in local time, so run the suite in another
@@ -448,8 +450,10 @@ themselves (the frontend unit tests cover plain TypeScript helpers only).
 
 CI (`.github/workflows/ci.yml`) runs all of the above: the frontend on
 Ubuntu with Node 22 (the unit tests in UTC, Los Angeles and Auckland
-time), the Python checks on Ubuntu and macOS with Python 3.13.
-Windows is not in CI.
+time), the Python checks on Ubuntu and macOS with Python 3.13. On
+Windows it runs only the sync-lock race tests and the key-file tests, the
+two places with Windows-only code paths; the rest of the Python suite and
+the frontend have not been run on Windows.
 
 ## Licensing & disclaimer
 
