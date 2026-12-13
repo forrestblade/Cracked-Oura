@@ -56,7 +56,11 @@ def _save_tokens(data: dict):
     }
     path = token_file()
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload))
+    # Owner-only from the start: the file holds a bearer and refresh token.
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps(payload))
+    os.chmod(tmp, 0o600)  # an older .tmp keeps its mode through O_CREAT
     os.replace(tmp, path)
 
 

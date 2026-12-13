@@ -54,7 +54,6 @@ def test_token_file_in_the_data_folder(monkeypatch, tmp_path):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
-@pytest.mark.xfail(strict=True, reason="token file is written with the umask's mode")
 def test_token_file_readable_by_owner_only(monkeypatch, tmp_path):
     monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
     old = os.umask(0o022)
