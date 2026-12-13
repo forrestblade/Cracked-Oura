@@ -427,6 +427,9 @@ picks the backend's Python. `npm run test:unit` runs the Vitest suite in
   into points (missing days, the intraday time grid, week/month/year
   averages, and rows with missing dates, bad timestamps or non-numeric
   values).
+- `date-range.test.ts`: which days a trend widget fetches for each
+  date-range setting (local "today", rolling hour and minute windows
+  across midnight, ranges anchored on the selected date).
 - `thoughts.test.ts`: the chat's SQL preview reads what the analyst
   sends; it and the Python test share
   `frontend/tests/fixtures/analyst-thoughts.json`.
