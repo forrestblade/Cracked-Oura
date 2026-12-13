@@ -5,7 +5,7 @@ export interface AdvisorThought {
     step: number;
     type: string;
     tool?: string;
-    params?: string | { query?: string; code?: string };
+    params?: string | { query?: string };
     content?: unknown;
 }
 

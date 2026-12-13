@@ -30,31 +30,6 @@ export function ThoughtsDisplay({ thoughts }: { thoughts: AdvisorThought[] }) {
                 </div>
             )}
 
-            {/* Python Code Preview (Always visible if exists) */}
-            {thoughts.filter(t => t.tool === 'run_python').map((step, i) => {
-                // Find the result (usually the next step)
-                const resultStep = thoughts.find(t => t.step === step.step + 1 && t.type === 'tool_result');
-                return (
-                    <div key={i} className="bg-muted/30 p-3 border-b font-mono text-xs">
-                        <div className="flex items-center gap-2 text-muted-foreground mb-2">
-                            <Terminal className="h-3 w-3 text-yellow-600 dark:text-yellow-500" />
-                            <span className="font-semibold">Python Analysis</span>
-                        </div>
-                        <div className="space-y-2">
-                            <div className="text-yellow-600 dark:text-yellow-400 overflow-x-auto whitespace-pre-wrap bg-background p-2 rounded border">
-                                {step.params && typeof step.params === 'object' ? step.params.code : undefined}
-                            </div>
-                            {resultStep && (
-                                <div className="text-muted-foreground overflow-x-auto whitespace-pre-wrap bg-background/50 p-2 rounded border border-dashed">
-                                    <span className="text-[10px] uppercase tracking-wider font-semibold text-muted-foreground/70 block mb-1">Result</span>
-                                    {typeof resultStep.content === 'string' ? resultStep.content : JSON.stringify(resultStep.content)}
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                );
-            })}
-
             {/* Collapsible Internal Monologue */}
             <div>
                 <button
