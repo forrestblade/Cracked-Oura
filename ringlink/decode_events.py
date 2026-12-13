@@ -344,9 +344,13 @@ def cmd_export(events_path: Path, min_temp_c: float):
             line = line.strip()
             if not line:
                 continue
-            row = json.loads(line)
-            ts_ms = int(row["ts"]) * 1000
-            batt_rows[ts_ms] = [iso_local(ts_ms), int(row["level"]), 0, 0]
+            try:  # a torn line (killed mid-write) must not stop the export
+                row = json.loads(line)
+                ts_ms = int(row["ts"]) * 1000
+                level = int(row["level"])
+            except (ValueError, KeyError, TypeError):
+                continue
+            batt_rows[ts_ms] = [iso_local(ts_ms), level, 0, 0]
     charging = 0
     for rec in records:
         if rec["type"] in (0x45, 0x53):  # state change / wear event

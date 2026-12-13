@@ -148,3 +148,14 @@ def test_torn_and_corrupt_lines_are_skipped_with_a_warning(tmp_path, capsys):
     recs = de.load_records(p)
     assert [r["ring_time"] for r in recs] == [1, 2]
     assert "skipped 3 unreadable line(s)" in capsys.readouterr().out
+
+
+def test_torn_battery_log_line_does_not_stop_the_export(tmp_path, export_dir):
+    (tmp_path / "battery_log.jsonl").write_text(
+        '{"ts": 17' + json.dumps({"ts": T0 - 60, "level": 80}) + "\n"
+        + json.dumps({"ts": T0 - 30, "level": 79}) + "\n")
+    events = tmp_path / "e.jsonl"
+    events.write_text("")
+    de.cmd_export(events, min_temp_c=20)
+    batt = read_csv(export_dir / "ringbatterylevel.csv")
+    assert [row[1] for row in batt[1:]] == ["79"]
