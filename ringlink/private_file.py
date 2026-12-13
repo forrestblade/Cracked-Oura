@@ -12,15 +12,18 @@ from pathlib import Path
 def write_private(path: Path, text: str) -> None:
     """Write `text` to `path` through a temporary file, mode 0600.
 
-    The temporary file is created 0600 and chmod-ed again in case an older
-    one with a looser mode was left behind, then moved over `path` in one
-    step, so `path` is never readable by others, not even for a moment.
+    Any leftover temporary file (or a symlink with its name) is removed first
+    and a fresh one is created with O_EXCL and mode 0600, so the text is only
+    ever written into a file no one else can read and never through a link.
+    It is then moved over `path` in one step, so `path` is never readable by
+    others, not even for a moment.
     On Windows the mode bits do little; the file sits in the user's folder.
     """
     path = Path(path)
     tmp = path.with_suffix(".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    tmp.unlink(missing_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp, flags, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(text)
-    os.chmod(tmp, 0o600)
     os.replace(tmp, path)
