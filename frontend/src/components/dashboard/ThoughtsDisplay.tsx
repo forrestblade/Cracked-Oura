@@ -2,28 +2,38 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight, Terminal, Database } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AdvisorThought } from "@/lib/api";
-import { sqlQueries } from "@/lib/thoughts";
+import { sqlHeading, sqlRuns } from "@/lib/thoughts";
 
 export function ThoughtsDisplay({ thoughts }: { thoughts: AdvisorThought[] }) {
     const [isOpen, setIsOpen] = useState(false);
 
-    const queries = sqlQueries(thoughts);
+    const runs = sqlRuns(thoughts);
 
     return (
         <div className="w-full max-w-2xl bg-card border rounded-lg overflow-hidden text-sm mt-3">
-            {/* SQL Query Preview: every query the analyst ran, always visible */}
-            {queries.length > 0 && (
+            {/* SQL Query Preview: every query the analyst asked for, always visible */}
+            {runs.length > 0 && (
                 <div className="bg-muted/30 p-3 border-b font-mono text-xs">
                     <div className="flex items-center gap-2 text-muted-foreground mb-2">
                         <Database className="h-3 w-3" />
                         <span className="font-semibold">
-                            {queries.length === 1 ? "SQL Query Executed" : `${queries.length} SQL Queries Executed`}
+                            {sqlHeading(runs)}
                         </span>
                     </div>
                     <div className="space-y-2">
-                        {queries.map((query, i) => (
-                            <div key={i} className="text-blue-500 dark:text-blue-400 overflow-x-auto whitespace-pre-wrap bg-background p-2 rounded border">
-                                {query}
+                        {runs.map((run, i) => (
+                            <div key={i} className="bg-background p-2 rounded border">
+                                <div className={cn(
+                                    "overflow-x-auto whitespace-pre-wrap",
+                                    run.ok ? "text-blue-500 dark:text-blue-400" : "text-muted-foreground line-through"
+                                )}>
+                                    {run.query}
+                                </div>
+                                {!run.ok && (
+                                    <div className="mt-1 text-red-600 dark:text-red-400 whitespace-pre-wrap">
+                                        Not run{run.error ? `: ${run.error}` : ""}
+                                    </div>
+                                )}
                             </div>
                         ))}
                     </div>

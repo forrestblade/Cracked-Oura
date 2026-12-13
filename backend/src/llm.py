@@ -50,6 +50,15 @@ SQL_TOOL = {
 }
 
 
+def _sql_ok(out: str) -> bool:
+    """False when _run_sql refused the query or SQLite failed on it, so the
+    SQL preview does not call it executed."""
+    try:
+        return "error" not in json.loads(out)
+    except (ValueError, TypeError):
+        return True  # not _run_sql's JSON; nothing says it failed
+
+
 class DataAnalyst:
     def __init__(self):
         cfg = config_manager.get_config()
@@ -212,7 +221,12 @@ Rules:
                     out = self._run_sql(query)
                     step += 1
                     thoughts.append(
-                        {"step": step, "type": "tool_result", "content": out[:2000]}
+                        {
+                            "step": step,
+                            "type": "tool_result",
+                            "ok": _sql_ok(out),
+                            "content": out[:2000],
+                        }
                     )
                     results.append(
                         {

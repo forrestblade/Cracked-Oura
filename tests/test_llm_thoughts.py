@@ -5,6 +5,7 @@ too, so the two sides cannot drift apart unnoticed."""
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 from backend.src import llm
@@ -37,3 +38,19 @@ def test_chat_thoughts_match_the_frontend_fixture(monkeypatch):
 
     assert out == {"response": "done", "thoughts": expected}
     assert llm.SQL_TOOL["name"] == "sql_query"
+
+
+def test_refused_and_failed_queries_are_not_ok(tmp_path):
+    """The fixture's refused result is what _run_sql really answers, and a
+    query SQLite rejects is marked not ok too, so the preview can tell."""
+    expected = json.loads(FIXTURE.read_text())
+    refused = next(t for t in expected if t.get("ok") is False)
+    analyst = llm.DataAnalyst.__new__(llm.DataAnalyst)
+    analyst.db_path = str(tmp_path / "empty.db")
+
+    sqlite3.connect(analyst.db_path).close()
+
+    assert analyst._run_sql("DELETE FROM sleep") == refused["content"]
+    assert llm._sql_ok(refused["content"]) is False
+    assert llm._sql_ok(analyst._run_sql("SELECT * FROM no_such_table")) is False
+    assert llm._sql_ok(analyst._run_sql("SELECT 1 AS one")) is True

@@ -6,6 +6,8 @@ export interface AdvisorThought {
     type: string;
     tool?: string;
     params?: string | { query?: string };
+    // tool_result only: false when the query was refused or failed
+    ok?: boolean;
     content?: unknown;
 }
 
