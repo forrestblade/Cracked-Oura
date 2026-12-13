@@ -11,13 +11,15 @@ import logging
 import os
 import subprocess
 import sys
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
 from backend.src.pyexe import pid_alive, venv_python
+from backend.src.sync_lock import (  # noqa: F401  (LOCK_STALE_S re-exported)
+    LOCK_STALE_S, SKIP_FILE_NAME, lock_held,
+)
 
 logger = logging.getLogger("RingLink")
 
@@ -29,6 +31,7 @@ _default_ringlink = Path(__file__).resolve().parents[3] / "ringlink"
 RINGLINK = Path(os.environ.get("RINGLINK_DIR", str(_default_ringlink)))
 STATUS_FILE = RINGLINK / "ring_status.json"
 LOCK_DIR = RINGLINK / ".sync.lock"
+SKIP_FILE = RINGLINK / SKIP_FILE_NAME
 SYNC_SCRIPT = RINGLINK / "sync_ring.py"
 # ringlink's own venv (py3.10 for the Nordic dongle driver). RINGLINK_PYTHON
 # overrides; see backend/src/pyexe.py for the lookup order.
@@ -45,9 +48,8 @@ def _sync_available() -> bool:
     py = ringlink_python()
     return SYNC_SCRIPT.exists() and py is not None and py.exists()
 
-# A healthy sync run now finishes in < 3 min (fail-fast connect cycles +
-# incremental drains). Beyond these windows the run is considered dead.
-LOCK_STALE_S = 420  # lock older than this = crashed run; allow new sync
+# LOCK_STALE_S (from sync_lock, shared with sync_ring.py): a lock older than
+# this belongs to a crashed run, so a new sync may start.
 HEARTBEAT_STALE_S = 240  # status not updated for this long = wedged
 
 
@@ -56,6 +58,13 @@ def _read_status() -> dict:
         return json.loads(STATUS_FILE.read_text())
     except Exception:
         return {}
+
+
+def _read_skip() -> dict | None:
+    try:
+        return json.loads(SKIP_FILE.read_text())
+    except Exception:
+        return None
 
 
 def _daemon_alive() -> bool:
@@ -72,9 +81,7 @@ def _daemon_alive() -> bool:
 def ring_status():
     """Current ring link state for the UI indicator."""
     st = _read_status()
-    lock_active = (
-        LOCK_DIR.exists() and (time.time() - LOCK_DIR.stat().st_mtime) < LOCK_STALE_S
-    )
+    lock_active = lock_held(LOCK_DIR)
 
     heartbeat_fresh = False
     if st.get("updated_at"):
@@ -151,6 +158,9 @@ def ring_status():
             else st.get("last_error")
         ),
         "updated_at": st.get("updated_at"),
+        # Why the last sync since the current/last run started did nothing,
+        # e.g. {"reason": "busy", "detail": ..., "at": ...}; None if none.
+        "last_skip": _read_skip(),
     }
 
 
@@ -164,7 +174,7 @@ def ring_sync():
         if st.get("connected"):
             return {"message": "Ring is live — already syncing automatically."}
         return {"message": "Ring is napping — dock it ~5 s to sync now."}
-    if LOCK_DIR.exists() and (time.time() - LOCK_DIR.stat().st_mtime) < LOCK_STALE_S:
+    if lock_held(LOCK_DIR):
         raise HTTPException(status_code=409, detail="sync already running")
     try:
         creation = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0

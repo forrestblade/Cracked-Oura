@@ -37,6 +37,7 @@ ringlink/ring_status.json
 ringlink/export/
 ringlink/sync.log
 ringlink/.sync.lock
+ringlink/sync_skip.json
 ringlink/.daemon.lock
 ringlink/daemon.log
 ringlink/ring_cursor.txt

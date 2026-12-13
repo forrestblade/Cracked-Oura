@@ -128,11 +128,7 @@ def age_lock(lock: Path, seconds: float) -> None:
     os.utime(lock, (t, t))
 
 
-@pytest.mark.parametrize("offset", [
-    -30,
-    pytest.param(30, marks=pytest.mark.xfail(
-        strict=True, reason="backend and sync_ring disagree")),
-])
+@pytest.mark.parametrize("offset", [-30, 30])
 def test_backend_and_sync_ring_agree_on_a_stale_lock(ringlink, sync_ring_in,
                                                      offset):
     """Whatever the lock's age, either the backend refuses (409) or the sync
@@ -150,7 +146,6 @@ def test_backend_and_sync_ring_agree_on_a_stale_lock(ringlink, sync_ring_in,
     assert backend_refused == (runs == [])
 
 
-@pytest.mark.xfail(strict=True, reason="shared value not there yet")
 def test_one_stale_value(sync_ring_in):
     from backend.src import sync_lock
     sync_ring, _ = sync_ring_in

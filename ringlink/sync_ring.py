@@ -20,14 +20,20 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+# Repo root, for the lock settings shared with the backend (stdlib only).
+sys.path.insert(1, str(HERE.parent))
 
 from pyexe import pid_alive  # noqa: E402,F401  (ring_daemon imports it from here)
+from backend.src.sync_lock import (  # noqa: E402
+    LOCK_STALE_S, SKIP_FILE_NAME, lock_age,
+)
 
 STATUS_FILE = HERE / "ring_status.json"
 LOCK_DIR = HERE / ".sync.lock"
 BATTERY_LOG = HERE / "battery_log.jsonl"
 EVENTS_FILE = HERE / "events.jsonl"
 CURSOR_FILE = HERE / "ring_cursor.txt"
+SKIP_FILE = HERE / SKIP_FILE_NAME
 
 # Full connect->drain cycles per sync run. Each failed cycle closes and
 # reopens the dongle driver (a wedged serial/dongle state after extended
@@ -114,6 +120,34 @@ def write_status(state: str, **fields):
     tmp = STATUS_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(prev, indent=2))
     os.replace(tmp, STATUS_FILE)
+
+
+def record_skip(reason: str, detail: str):
+    """Say why this run did nothing, in its own file: the run that holds the
+    lock owns ring_status.json, and a read-modify-write here could undo its
+    last update. GET /api/ring/status returns this as `last_skip`."""
+    print(detail)
+    try:
+        tmp = SKIP_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(
+            {"reason": reason, "detail": detail, "at": now_iso()}, indent=2))
+        os.replace(tmp, SKIP_FILE)
+    except OSError as e:
+        print(f"[sync] could not record the skip: {e}")
+
+
+def read_skip() -> dict | None:
+    try:
+        return json.loads(SKIP_FILE.read_text())
+    except Exception:
+        return None
+
+
+def clear_skip():
+    try:
+        SKIP_FILE.unlink()
+    except FileNotFoundError:
+        pass
 
 
 def daemon_alive() -> bool:
@@ -217,13 +251,16 @@ def main():
     try:
         LOCK_DIR.mkdir()
     except FileExistsError:
-        # Stale lock (>15 min) is broken; otherwise a sync is already running.
-        age = time.time() - LOCK_DIR.stat().st_mtime
-        if age < 900:
-            print("another sync is running, skipping")
+        # A stale lock (LOCK_STALE_S, the same limit the backend uses) is
+        # broken; otherwise a sync is already running.
+        age = lock_age(LOCK_DIR)
+        if age is not None and age < LOCK_STALE_S:
+            record_skip("busy", "another sync is running "
+                        f"(lock taken {int(age)} s ago), skipping")
             return 0
         LOCK_DIR.rmdir()
         LOCK_DIR.mkdir()
+    clear_skip()  # a skip reported before this run is no longer news
 
     try:
         import decode_events
