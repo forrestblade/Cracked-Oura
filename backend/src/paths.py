@@ -15,7 +15,8 @@ def user_data_dir() -> Path:
     """
     Returns the platform-specific user data directory without creating it.
     - $CRACKED_OURA_DATA_DIR when set
-    - Windows: %APPDATA%/CrackedOura
+    - Windows: %APPDATA%/CrackedOura, or ~/AppData/Roaming/CrackedOura (where
+      %APPDATA% normally points) when it is unset or empty
     - macOS: ~/Library/Application Support/CrackedOura
     - Linux: ~/.local/share/CrackedOura
     """
@@ -23,7 +24,10 @@ def user_data_dir() -> Path:
     if override:
         return Path(override)
     if sys.platform == "win32":
-        return Path(os.getenv("APPDATA")) / APP_NAME
+        appdata = os.getenv("APPDATA")
+        if appdata:
+            return Path(appdata) / APP_NAME
+        return Path.home() / "AppData" / "Roaming" / APP_NAME
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / APP_NAME
     # Linux / Fallback

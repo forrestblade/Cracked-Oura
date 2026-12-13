@@ -46,6 +46,19 @@ def test_windows_uses_appdata(no_override, monkeypatch, tmp_path):
     assert paths.user_data_dir() == tmp_path / "Roaming" / "CrackedOura"
 
 
+@pytest.mark.parametrize("appdata", [None, ""])
+def test_windows_without_appdata_uses_roaming_under_home(
+        no_override, home, monkeypatch, appdata):
+    # %APPDATA% is normally %USERPROFILE%\AppData\Roaming; when it is unset
+    # or empty (stripped environments, some services) use that same folder.
+    monkeypatch.setattr(paths.sys, "platform", "win32")
+    if appdata is None:
+        monkeypatch.delenv("APPDATA", raising=False)
+    else:
+        monkeypatch.setenv("APPDATA", appdata)
+    assert paths.user_data_dir() == home / "AppData" / "Roaming" / "CrackedOura"
+
+
 def test_user_data_dir_creates_nothing(monkeypatch, tmp_path):
     monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
     paths.user_data_dir()
