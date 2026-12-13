@@ -21,7 +21,6 @@ def home(tmp_path, monkeypatch):
     return h
 
 
-@pytest.mark.xfail(strict=True, reason="token file stays on the unwritable folder")
 def test_token_file_follows_the_fallback_data_folder(monkeypatch, tmp_path, home):
     """When the data folder cannot be made, get_user_data_dir() falls back to
     ~/.cracked_oura; the token file has to go there too."""
