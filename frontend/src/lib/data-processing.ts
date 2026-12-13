@@ -130,6 +130,13 @@ export function aggregateDailySeries(
     });
 }
 
+// A row the chart can place: its date is a string parseISO can read.
+// ring_configuration rows come back with date null, and a bad date in the
+// middle of daily rows would stall the day-filling loop below.
+function hasReadableDate(row: DatedRow | null | undefined): row is DatedRow {
+    return typeof row?.date === 'string' && !Number.isNaN(parseISO(row.date).getTime());
+}
+
 export function normalizeTimeSeriesData(
     data: DatedRow[],
     primaryKey: string,
@@ -137,7 +144,8 @@ export function normalizeTimeSeriesData(
     requestedStart?: string,
     requestedEnd?: string
 ): NormalizedData {
-    if ((!data || data.length === 0) && (!requestedStart || !requestedEnd)) {
+    data = (data || []).filter(hasReadableDate);
+    if (data.length === 0 && (!requestedStart || !requestedEnd)) {
         return { data: [], isIntraday: false };
     }
 

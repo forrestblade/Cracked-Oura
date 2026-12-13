@@ -323,3 +323,30 @@ describe('normalizeTimeSeriesData: intraday samples', () => {
         expect(out.data.at(-1)?.heart_rate).toBe(70);
     });
 });
+
+describe('normalizeTimeSeriesData: malformed rows', () => {
+    test('rows without a date (ring_configuration has none) do not crash the chart', () => {
+        const rows = [{ date: null, timestamp: null, 'ring_configuration.color': 'silver' }] as unknown as DatedRow[];
+        expect(normalizeTimeSeriesData(rows, 'ring_configuration.color')).toEqual({ data: [], isIntraday: false });
+        expect(normalizeTimeSeriesData(rows, 'ring_configuration.color', null, '2024-01-01', '2024-01-02').data)
+            .toEqual([
+                { date: '2024-01-01', value: null, 'ring_configuration.color': null },
+                { date: '2024-01-02', value: null, 'ring_configuration.color': null },
+            ]);
+    });
+
+    test('one row with an unreadable date does not blank the days after it', () => {
+        const data: DatedRow[] = [
+            { date: '2024-01-01', score: 1 },
+            { date: 'garbage', score: 99 },
+            { date: '2024-01-02', score: 2 },
+            { date: '2024-01-03', score: 3 },
+        ];
+        expect(normalizeTimeSeriesData(data, 'score').data.map(p => p.score)).toEqual([1, 2, 3]);
+    });
+
+    test('an unreadable first date does not throw', () => {
+        const data: DatedRow[] = [{ date: 'garbage', score: 99 }, { date: '2024-01-02', score: 2 }];
+        expect(normalizeTimeSeriesData(data, 'score').data.map(p => p.score)).toEqual([2]);
+    });
+});
