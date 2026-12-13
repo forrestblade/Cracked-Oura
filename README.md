@@ -170,8 +170,8 @@ Notes:
   ring indicator and no Sync button; without the backend venv or
   `CRACKED_OURA_PYTHON` the ingest stops with a message. Only the Electron
   dev backend falls back to `python3` (`python` on Windows) on PATH. The
-  Quick start below shows the Windows layout; on macOS and Linux use
-  `./venv310/bin/python`.
+  ring link commands below use the Windows layout; on macOS and Linux it
+  would be `./venv310/bin/python`.
 - The shell helpers (`sync_dashboard.sh`, `flash_dongle.sh`,
   `install_*task.sh`) and the USB dongle reset stay Windows-only; elsewhere a
   wedged dongle has to be replugged by hand.
