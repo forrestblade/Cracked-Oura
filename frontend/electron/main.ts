@@ -170,7 +170,7 @@ function startPythonBackend() {
         logToDesktop("Running in DEV mode");
         // Run with uvicorn via python -m.
         // NO --reload: on Windows the reloader wedges and orphans workers
-        // that keep serving stale code on :8000 (SESSION-HANDOFF gotcha #1).
+        // that keep serving stale code on :8000 (docs/notes/SESSION-HANDOFF gotcha #1).
         pythonProcess = spawn(exePath, [
             '-m', 'uvicorn',
             'backend.src.api.main:app',

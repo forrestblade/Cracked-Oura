@@ -88,7 +88,7 @@ if __name__ == "__main__":
     else:
         # Development. NO --reload: on Windows the reloader wedges and
         # orphans workers that keep serving stale code on :8000
-        # (see SESSION-HANDOFF-2026-07-21.md, gotcha #1).
+        # (see docs/notes/SESSION-HANDOFF-2026-07-21.md, gotcha #1).
         uvicorn.run(
             "backend.src.api.main:app", host="127.0.0.1", port=8000, reload=False
         )

@@ -152,10 +152,10 @@ cat .daemon.lock                                    # daemon PID
 touch soft_reset.request                            # clean ring reboot via the connected daemon
 ```
 
-`ringlink/HANDOFF.md` is the authoritative engineering log — protocol notes,
-failure modes, and every gotcha hit along the way.
-`SESSION-HANDOFF-2026-07-21.md` captures the current operational state
-(daemon architecture, environment gotchas, outstanding work).
+Working notes live in `docs/notes/`: `ringlink-HANDOFF.md` is the
+engineering log (protocol notes, failure modes, gotchas) and
+`SESSION-HANDOFF-2026-07-21.md` is a snapshot of the operational state on
+that date (daemon architecture, environment gotchas, open work).
 
 ---
 
@@ -165,6 +165,7 @@ failure modes, and every gotcha hit along the way.
 frontend/    Electron + React + TypeScript + Tailwind (upstream base + fixes)
 backend/     FastAPI + SQLite (+ /api/ring/*, Claude OAuth analyst)
 ringlink/    The BLE pipeline: client, vendored decoders (GPL-3.0), sync, task installer
+docs/notes/  Engineering log and session handoff notes
 ```
 
 ## Licensing & disclaimer
