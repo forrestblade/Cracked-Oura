@@ -1,0 +1,6 @@
+[
+  {"step": 1, "type": "tool_call", "tool": "sql_query", "params": {"query": "SELECT day, score FROM sleep LIMIT 2"}, "content": "SQL: SELECT day, score FROM sleep LIMIT 2"},
+  {"step": 2, "type": "tool_result", "content": "[{\"day\": \"2026-01-01\", \"score\": 80}]"},
+  {"step": 3, "type": "tool_call", "tool": "sql_query", "params": {"query": "SELECT COUNT(*) FROM sleep"}, "content": "SQL: SELECT COUNT(*) FROM sleep"},
+  {"step": 4, "type": "tool_result", "content": "[{\"COUNT(*)\": 2}]"}
+]

@@ -40,6 +40,8 @@ jobs:
         run: npx vite build
       - name: Electron main tests
         run: npm run test:electron
+      - name: Frontend unit tests
+        run: npm run test:unit
 
   backend:
     # The sync and parsing code runs on the user's machine, so test it on

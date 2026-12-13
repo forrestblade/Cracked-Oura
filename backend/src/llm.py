@@ -4,8 +4,10 @@ Replaces the previous LangChain + Ollama SQL agent with a direct Anthropic
 Messages API tool-use loop:
   - auth: Bearer token from claude_auth (Claude Code-style OAuth, PKCE)
   - one read-only `sql_query` tool over the local SQLite health DB
-  - thoughts are reported in the same shape the frontend already renders
-    ({step, type: tool_call|tool_result, tool, params, content})
+  - thoughts are reported as {step, type: tool_call|tool_result, tool,
+    params, content}; a tool call is tool "sql_query" with params
+    {"query": ...}, which frontend/src/lib/thoughts.ts reads for the SQL
+    preview (contract: frontend/tests/fixtures/analyst-thoughts.json)
 """
 
 import json
@@ -202,8 +204,8 @@ Rules:
                         {
                             "step": step,
                             "type": "tool_call",
-                            "tool": "sql_query",
-                            "params": query,
+                            "tool": SQL_TOOL["name"],
+                            "params": {"query": query},
                             "content": f"SQL: {query}",
                         }
                     )

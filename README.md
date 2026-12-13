@@ -399,19 +399,24 @@ npx tsc -b
 npx tsc -p electron/tsconfig.json
 npx vite build
 npm run test:electron
+npm run test:unit
 ```
 
 The Python suite (`tests/`, about a minute) covers BLE framing and
 decoders, time resolution, the CSV export, ingestion into SQLite,
 `sync_ring.py`'s status, locks and error reporting, the daemon lock, the
-API (`/api/ring/*`, `/api/query`, the ZIP upload, CORS), the Claude token
+API (`/api/ring/*`, `/api/query`, the ZIP upload, CORS and the
+Origin/Host check), the analyst's tool-call reports, the Claude token
 file, and the data-folder and config handling. `mypy` checks
 `backend/src` only (`mypy.ini`). `npm run test:electron` tests how Electron
-picks the backend's Python.
+picks the backend's Python. `npm run test:unit` checks that the chat's SQL
+preview reads what the analyst sends; it and the Python test share
+`frontend/tests/fixtures/analyst-thoughts.json`.
 
 Not covered: the live Bluetooth session (`oura_ring.py`, the connected loop
 of `ring_daemon.py`), the Windows helper scripts, and the React components
-(there is no frontend unit-test runner yet).
+themselves (the only frontend unit test is the SQL preview's helper, run
+with `node --test`).
 
 CI (`.github/workflows/ci.yml`) runs all of the above: the frontend on
 Ubuntu with Node 22, the Python checks on Ubuntu and macOS with Python 3.13.
