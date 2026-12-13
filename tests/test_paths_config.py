@@ -161,3 +161,16 @@ def test_init_db_follows_the_fallback_data_folder(monkeypatch, tmp_path, home):
     finally:
         database.engine.dispose()
         engine.dispose()
+
+
+@pytest.mark.xfail(strict=True, reason="config stays on the unwritable folder")
+def test_config_follows_the_fallback_data_folder(monkeypatch, tmp_path, home):
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(blocker / "data"))
+    cm = ConfigManager()
+    cm.update_config(email="a@b.c")
+    fallback = home / ".cracked_oura"
+    assert Path(cm.config_path) == fallback / "oura_config.json"
+    assert read(cm.config_path)["email"] == "a@b.c"
+    assert cm.get_config()["email"] == "a@b.c"
