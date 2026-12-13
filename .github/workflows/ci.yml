@@ -42,6 +42,10 @@ jobs:
         run: npm run test:electron
       - name: Frontend unit tests
         run: npm run test:unit
+      # The chart helpers read dates in local time and runners are on UTC;
+      # run them again where local days and UTC days differ.
+      - name: Frontend unit tests (Los Angeles and Auckland time)
+        run: TZ=America/Los_Angeles npm run test:unit && TZ=Pacific/Auckland npm run test:unit
 
   backend:
     # The sync and parsing code runs on the user's machine, so test it on
