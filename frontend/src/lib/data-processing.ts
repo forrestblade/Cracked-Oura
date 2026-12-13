@@ -253,8 +253,11 @@ export function normalizeTimeSeriesData(
     }
 
     // Process Items: Linear Grid Generation
-    // We only support timestamped data now.
-    const hasExplicitTimestamp = rawItems[0] && typeof rawItems[0] === 'object' && 'timestamp' in rawItems[0];
+    // We only support timestamped data now. Look at every sample, not just
+    // the first: samples without a usable timestamp are dropped below.
+    const hasExplicitTimestamp = rawItems.some(
+        (item) => typeof item === 'object' && item !== null && 'timestamp' in item
+    );
     const chartData: TimeSeriesPoint[] = [];
 
     if (hasExplicitTimestamp) {

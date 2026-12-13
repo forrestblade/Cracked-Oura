@@ -360,4 +360,14 @@ describe('normalizeTimeSeriesData: malformed rows', () => {
         expect(out.data.length).toBeLessThanOrEqual(2192);
         expect(out.data[0].heart_rate).toBe(60);
     });
+
+    test('a first sample without a timestamp does not hide the rest', () => {
+        const items = [
+            { bpm: 1 },
+            { timestamp: '2024-01-01T10:00:00', bpm: 60 },
+            { timestamp: '2024-01-01T10:05:00', bpm: 61 },
+        ];
+        const out = normalizeTimeSeriesData([{ date: '2024-01-01', hr: items }], 'hr');
+        expect(out.data.map(p => p.hr)).toEqual([60, 61]);
+    });
 });
