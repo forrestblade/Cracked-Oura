@@ -3,6 +3,7 @@ config files are created, merged and updated."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -76,6 +77,46 @@ def test_get_user_data_dir_falls_back_when_unwritable(monkeypatch, tmp_path, hom
     monkeypatch.setenv(paths.DATA_DIR_ENV, str(blocker / "data"))
     got = paths.get_user_data_dir()
     assert got == home / ".cracked_oura" and got.is_dir()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_new_data_dir_is_owner_only(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "a" / "data"))
+    old = os.umask(0o022)
+    try:
+        got = paths.get_user_data_dir()
+    finally:
+        os.umask(old)
+    assert got.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_existing_default_data_dir_is_tightened(no_override, home, monkeypatch):
+    monkeypatch.setattr(paths.sys, "platform", "linux")
+    data = home / ".local" / "share" / paths.APP_NAME
+    data.mkdir(parents=True)
+    data.chmod(0o755)
+    assert paths.get_user_data_dir() == data
+    assert data.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_existing_override_dir_keeps_its_mode(monkeypatch, tmp_path):
+    data = tmp_path / "shared"
+    data.mkdir()
+    data.chmod(0o755)
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(data))
+    paths.get_user_data_dir()
+    assert data.stat().st_mode & 0o777 == 0o755
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_fallback_data_dir_is_owner_only(monkeypatch, tmp_path, home):
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(blocker / "data"))
+    got = paths.get_user_data_dir()
+    assert got.stat().st_mode & 0o777 == 0o700
 
 
 # --- ConfigManager -----------------------------------------------------------

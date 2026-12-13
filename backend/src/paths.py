@@ -34,15 +34,29 @@ def user_data_dir() -> Path:
     return Path.home() / ".local" / "share" / APP_NAME
 
 
+def _make_private_dir(path: Path, tighten_existing: bool) -> None:
+    """Create `path` readable by its owner only (0700): it holds the health
+    database, the log and the Claude tokens. With tighten_existing, a folder
+    an older version made with default permissions is narrowed too. POSIX
+    modes only; on Windows the folder sits in the user's own profile."""
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name != "posix" or not tighten_existing:
+        return
+    mode = path.stat().st_mode & 0o777
+    if mode & 0o077:
+        path.chmod(mode & 0o700)
+
+
 def get_user_data_dir() -> Path:
     """
-    Returns the user data directory, creating it if needed. Call this at
-    runtime (app startup, before a write), never at import time.
+    Returns the user data directory, creating it if needed (mode 0700). Call
+    this at runtime (app startup, before a write), never at import time.
+    A folder chosen with $CRACKED_OURA_DATA_DIR keeps the mode it already has.
     """
     path = user_data_dir()
 
     try:
-        path.mkdir(parents=True, exist_ok=True)
+        _make_private_dir(path, tighten_existing=not os.getenv(DATA_DIR_ENV))
     except Exception as e:
         # Fallback to home/cracked_oura just in case
         fallback = Path.home() / ".cracked_oura"
@@ -51,7 +65,7 @@ def get_user_data_dir() -> Path:
         )
         path = fallback
         try:
-            path.mkdir(parents=True, exist_ok=True)
+            _make_private_dir(path, tighten_existing=True)
         except Exception:
             pass  # Last resort
 
