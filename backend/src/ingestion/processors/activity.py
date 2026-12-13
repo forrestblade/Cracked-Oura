@@ -94,7 +94,7 @@ class ActivityProcessor(IngestionBase):
         for _, row in df.iterrows():
             try:
                 workout = Workout(
-                    id=str(row.get("id", uuid.uuid4())),
+                    id=self._row_id(row),
                     day=self._parse_date(row.get("day")),
                     start_time=self._parse_datetime(row.get("start_datetime")),
                     end_time=self._parse_datetime(row.get("end_datetime")),
@@ -121,7 +121,7 @@ class ActivityProcessor(IngestionBase):
         for _, row in df.iterrows():
             try:
                 session = Meditation(
-                    id=str(row.get("id", uuid.uuid4())),
+                    id=self._row_id(row),
                     day=self._parse_date(row.get("day")),
                     start_time=self._parse_datetime(row.get("start_datetime")),
                     end_time=self._parse_datetime(row.get("end_datetime")),

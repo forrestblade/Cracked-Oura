@@ -318,3 +318,25 @@ def test_daytime_stress_across_a_dst_change_and_bad_rows(session, tmp_path):
         date(2026, 3, 8): [{"timestamp": "2026-03-08T10:00:00-05:00", "stress": 30, "recovery": 2}],
     }
     assert len(rows(session, models.HeartRate)) == 1
+
+
+def test_blank_ids_get_their_own_id(session, tmp_path):
+    """str(row.get("id", uuid4())) turned a blank id into "" (or "nan"), so
+    every id-less row upserted onto the same key and only the last survived.
+    The id made for such a row must also be stable, or re-imports duplicate."""
+    write(tmp_path / "enhancedtag.csv",
+          "id;start_time;end_time;tag_type_code;comment\n"
+          ";2026-01-01T20:00:00;;coffee;\n;2026-01-02T20:00:00;;alcohol;\n")
+    write(tmp_path / "workout.csv",
+          "id;day;start_datetime;activity\n"
+          ";2026-01-01;2026-01-01T07:00:00;running\n;2026-01-02;2026-01-02T07:00:00;cycling\n")
+    write(tmp_path / "session.csv",
+          "id;day;start_datetime;type\n;2026-01-01;2026-01-01T07:00:00;breathing\n"
+          ";2026-01-02;2026-01-02T07:00:00;meditation\n")
+    write(tmp_path / "ringconfiguration.csv", "id;firmware_version\n;1.0\n;1.1\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    OuraParser(session).parse_directory(str(tmp_path))  # re-import: no duplicates
+    for model in (models.Tag, models.Workout, models.Meditation, models.RingConfiguration):
+        ids = [r.id for r in rows(session, model)]
+        assert len(ids) == 2, model.__tablename__
+        assert all(len(i) == 36 for i in ids), model.__tablename__

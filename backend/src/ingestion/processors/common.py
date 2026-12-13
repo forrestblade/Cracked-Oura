@@ -1,5 +1,4 @@
 import pandas as pd
-import uuid
 import logging
 from backend.src.models import (
     HeartRate,
@@ -86,7 +85,7 @@ class CommonProcessor(IngestionBase):
         for _, row in df.iterrows():
             try:
                 conf = RingConfiguration(
-                    id=str(row.get("id", uuid.uuid4())),
+                    id=self._row_id(row),
                     firmware_version=row.get("firmware_version"),
                     size=self._parse_int(row.get("size")),
                     color=row.get("color"),
@@ -102,7 +101,7 @@ class CommonProcessor(IngestionBase):
         for _, row in df.iterrows():
             try:
                 tag = Tag(
-                    id=str(row.get("id", uuid.uuid4())),
+                    id=self._row_id(row),
                     start_time=self._parse_datetime(row.get("start_time")),
                     end_time=self._parse_datetime(row.get("end_time")),
                     tag_type_code=row.get("tag_type_code"),
@@ -118,7 +117,7 @@ class CommonProcessor(IngestionBase):
         for _, row in df.iterrows():
             try:
                 rec = CardiovascularAge(
-                    id=str(row.get("id", uuid.uuid4())),
+                    id=self._row_id(row),
                     day=self._parse_date(row.get("day")),
                     vascular_age=self._parse_int(row.get("vascular_age")),
                 )

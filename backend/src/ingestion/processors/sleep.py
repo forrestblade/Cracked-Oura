@@ -80,7 +80,7 @@ class SleepProcessor(IngestionBase):
                     continue
 
                 sleep = SleepSession(
-                    id=str(row.get("id", uuid.uuid4())),
+                    id=self._row_id(row),
                     day=self._parse_date(row.get("day")),
                     start_time=bedtime_start,
                     end_time=self._parse_datetime(row.get("bedtime_end")),

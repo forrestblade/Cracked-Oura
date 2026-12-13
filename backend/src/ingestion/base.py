@@ -164,6 +164,17 @@ class IngestionBase:
 
     # --- Parsing Helpers ---
 
+    def _row_id(self, row) -> str:
+        """The row's id, or, when it is blank, one derived from the row's
+        values: distinct per row and the same on every re-import."""
+        val = row.get("id")
+        if val is not None and not (isinstance(val, float) and pd.isna(val)):
+            text = str(val).strip()
+            if text and text.lower() != "nan":
+                return text
+        content = "|".join("" if v is None else str(v) for v in row.tolist())
+        return str(uuid.uuid5(uuid.NAMESPACE_OID, content))
+
     def _parse_json_col(self, val):
         if pd.isna(val) or val == "" or val == "null":
             return None
