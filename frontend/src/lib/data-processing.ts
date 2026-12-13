@@ -1,6 +1,18 @@
 import { parseISO, addDays, format, startOfWeek, startOfMonth, startOfYear, differenceInDays } from 'date-fns';
 import type { TimeSeriesPoint, NormalizedData } from '@/types/data';
 
+// A row from /api/query: a date plus one value per requested path.
+export type DatedRow = { date: string } & Record<string, unknown>;
+
+// One intraday sample as the API nests it (heart rate, HRV, MET and so on).
+interface IntradayItem {
+    timestamp?: string;
+    bpm?: number | null;
+    score?: number | null;
+    value?: number | null;
+    average?: number | null;
+}
+
 export type AggregationInterval = 'week' | 'month' | 'year';
 export type AggregationMethod = 'avg' | 'median' | 'sum' | 'last';
 
@@ -119,7 +131,7 @@ export function aggregateDailySeries(
 }
 
 export function normalizeTimeSeriesData(
-    data: any[],
+    data: DatedRow[],
     primaryKey: string,
     selectedDayIndex: number | null = null,
     requestedStart?: string,
@@ -138,7 +150,7 @@ export function normalizeTimeSeriesData(
         if (typeof firstVal === 'string') {
             try { firstVal = JSON.parse(firstVal); } catch { /* not JSON */ }
         }
-        const isIntradayNested = Array.isArray(firstVal) || (typeof firstVal === 'object' && firstVal !== null && Array.isArray((firstVal as any).items));
+        const isIntradayNested = Array.isArray(firstVal) || (typeof firstVal === 'object' && firstVal !== null && Array.isArray((firstVal as { items?: unknown }).items));
         isFlatIntraday = data[0]?.date?.includes('T');
         isIntraday = isIntradayNested || isFlatIntraday;
     }
@@ -146,7 +158,7 @@ export function normalizeTimeSeriesData(
     // --- CASE 1: DAILY DATA ---
     if (!isIntraday) {
         // Sort data by date
-        const sorted = [...(data || [])].sort((a: any, b: any) => new Date(a.date).getTime() - new Date(b.date).getTime());
+        const sorted = [...(data || [])].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
         // Determine boundaries
         let startDateStr = sorted.length > 0 ? sorted[0].date.split('T')[0] : (requestedStart || new Date().toISOString().split('T')[0]);
@@ -170,7 +182,8 @@ export function normalizeTimeSeriesData(
             const itemDateStr = item ? (item.date.includes('T') ? item.date.split('T')[0] : item.date) : '';
 
             if (item && itemDateStr === dateStr) {
-                filledData.push(item);
+                // Daily rows are passed through as they came from the API.
+                filledData.push(item as TimeSeriesPoint);
                 dataIndex++;
                 // Handle duplicates if any
                 while (sorted[dataIndex] && (sorted[dataIndex].date.includes('T') ? sorted[dataIndex].date.split('T')[0] : sorted[dataIndex].date) === dateStr) {
@@ -188,7 +201,7 @@ export function normalizeTimeSeriesData(
                     date: dateStr,
                     value: null,
                     [primaryKey]: null
-                } as any);
+                });
             }
 
             // Increment day safely
@@ -199,13 +212,13 @@ export function normalizeTimeSeriesData(
     }
 
     // --- CASE 2: INTRADAY DATA ---
-    let rawItems: any[] = [];
+    let rawItems: unknown[] | undefined = [];
     let targetIndex = 0;
-    let dayData: any = {};
+    let dayData: Partial<DatedRow> = {};
 
     if (isFlatIntraday) {
         // Flat data (e.g. heart_rate from useMultiOuraQuery)
-        rawItems = data.map((d: any) => {
+        rawItems = data.map((d) => {
             const val = d[primaryKey];
             if (val === undefined || val === null) return null;
             if (typeof val === 'object') return { ...val, timestamp: d.date };
@@ -224,7 +237,7 @@ export function normalizeTimeSeriesData(
         if (typeof val === 'string') {
             try { val = JSON.parse(val); } catch { /* not JSON */ }
         }
-        rawItems = Array.isArray(val) ? val : (val as any)?.items;
+        rawItems = Array.isArray(val) ? val : (val as { items?: unknown[] } | null | undefined)?.items;
     }
 
     if (!rawItems || !Array.isArray(rawItems)) {
@@ -238,20 +251,21 @@ export function normalizeTimeSeriesData(
 
     if (hasExplicitTimestamp) {
         // 1. Parse all items and sort by time
-        const itemsWithTime = rawItems.map((val: any) => {
+        const itemsWithTime = rawItems.map((val: unknown) => {
+            const obj = typeof val === 'object' && val !== null ? val as IntradayItem : null;
             let time = 0;
-            if (val && typeof val === 'object' && val.timestamp) {
-                time = parseISO(val.timestamp).getTime();
+            if (obj && obj.timestamp) {
+                time = parseISO(obj.timestamp).getTime();
             }
 
             // Extract numeric value
-            let numericVal = val;
-            if (typeof val === 'object' && val !== null) {
-                numericVal = val.bpm ?? val.score ?? val.value ?? val.average ?? null;
+            let numericVal = val as number | null;
+            if (obj) {
+                numericVal = obj.bpm ?? obj.score ?? obj.value ?? obj.average ?? null;
             }
 
             return { time, val: numericVal, original: val };
-        }).filter(i => i.time > 0).sort((a: any, b: any) => a.time - b.time);
+        }).filter(i => i.time > 0).sort((a, b) => a.time - b.time);
 
         if (itemsWithTime.length > 0 || (requestedStart && requestedEnd)) {
             // Determine start/end times
