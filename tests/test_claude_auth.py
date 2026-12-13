@@ -134,5 +134,5 @@ def test_backend_starts_when_token_chmod_fails(monkeypatch, tmp_path):
     monkeypatch.setattr(main.config_manager, "ensure", lambda: None)
     monkeypatch.setattr(main, "setup_logging", lambda: None)
     with TestClient(main.app) as client:
-        assert client.get("/api/claude/status",
+        assert client.get("/api/claude/auth/status",
                           headers={"host": "localhost:8000"}).status_code == 200
