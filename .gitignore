@@ -37,6 +37,8 @@ ringlink/battery_log.jsonl
 ringlink/ring_status.json
 ringlink/export/
 ringlink/sync.log
+ringlink/.sync.flock
+# left by older versions (a lock directory and its moved-aside copies)
 ringlink/.sync.lock
 ringlink/.sync.lock.stale-*
 ringlink/sync_skip.json

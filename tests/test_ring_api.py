@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import os
 import sys
-import time
 from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
 
 from backend.src.api import ring
+from backend.src.sync_lock import release, try_lock
 
 
 @pytest.fixture
@@ -19,7 +19,7 @@ def ringlink(tmp_path, monkeypatch):
     (rl / "sync_ring.py").write_text("")
     monkeypatch.setattr(ring, "RINGLINK", rl)
     monkeypatch.setattr(ring, "STATUS_FILE", rl / "ring_status.json")
-    monkeypatch.setattr(ring, "LOCK_DIR", rl / ".sync.lock")
+    monkeypatch.setattr(ring, "LOCK_FILE", rl / ".sync.flock")
     monkeypatch.setattr(ring, "SYNC_SCRIPT", rl / "sync_ring.py")
     monkeypatch.setattr(ring, "RINGLINK_VENV", rl / "venv310")
     monkeypatch.setattr(ring, "SKIP_FILE", rl / "sync_skip.json", raising=False)
@@ -127,7 +127,7 @@ def sync_ring_in(ringlink, monkeypatch):
     rl, _ = ringlink
     monkeypatch.setattr(sync_ring, "HERE", rl)
     monkeypatch.setattr(sync_ring, "STATUS_FILE", rl / "ring_status.json")
-    monkeypatch.setattr(sync_ring, "LOCK_DIR", rl / ".sync.lock")
+    monkeypatch.setattr(sync_ring, "LOCK_FILE", rl / ".sync.flock")
     monkeypatch.setattr(sync_ring, "SKIP_FILE", rl / "sync_skip.json",
                         raising=False)
     runs = []
@@ -139,45 +139,44 @@ def sync_ring_in(ringlink, monkeypatch):
     return sync_ring, runs
 
 
-def age_lock(lock: Path, seconds: float) -> None:
-    lock.mkdir()
-    t = time.time() - seconds
-    os.utime(lock, (t, t))
+def test_backend_and_sync_ring_use_one_lock_file(sync_ring_in):
+    import sync_ring
+    assert ring.LOCK_FILE == sync_ring.LOCK_FILE
 
 
-@pytest.mark.parametrize("offset", [-30, 30])
-def test_backend_and_sync_ring_agree_on_a_stale_lock(ringlink, ring_venv,
-                                                     sync_ring_in, offset):
-    """Whatever the lock's age, either the backend refuses (409) or the sync
-    it spawns breaks the lock and runs. Never "sync started" and a skip."""
-    rl, calls = ringlink
+def test_backend_look_at_the_lock_does_not_make_a_run_skip(
+        ringlink, ring_venv, sync_ring_in, monkeypatch):
+    """GET /api/ring/status takes the lock for an instant to see whether it
+    is held. A run starting in that instant waits instead of skipping."""
     sync_ring, runs = sync_ring_in
-    age_lock(rl / ".sync.lock", ring.LOCK_STALE_S + offset)
-    try:
-        ring.ring_sync()
-        backend_refused = False
-    except HTTPException as e:
-        assert e.status_code == 409
-        backend_refused = True
-    sync_ring.main()
-    assert backend_refused == (runs == [])
+    looks = []
+    real_try = sync_ring.try_lock
 
+    def status_poll_in_between(path):
+        if not looks:  # the backend holds it at the run's first try
+            looks.append(try_lock(path))
+            return real_try(path)  # busy
+        release(looks[0])
+        return real_try(path)
 
-def test_one_stale_value(sync_ring_in):
-    from backend.src import sync_lock
-    sync_ring, _ = sync_ring_in
-    assert ring.LOCK_STALE_S == sync_ring.LOCK_STALE_S == sync_lock.LOCK_STALE_S
+    monkeypatch.setattr(sync_ring, "try_lock", status_poll_in_between)
+    monkeypatch.setattr(sync_ring.time, "sleep", lambda s: None)
+    assert sync_ring.main() == 0
+    assert runs == [1]
+    assert ring.ring_status()["last_skip"] is None
 
 
 def test_sync_while_locked_reports_busy_not_nothing(ringlink, ring_venv,
-                                                   sync_ring_in):
+                                                   sync_ring_in, monkeypatch):
     """A second sync while one holds the lock: "Sync now" gets a 409 that
     says so, and a run started anyway (scheduler, or a race with the
     button) leaves reason "busy" in GET /api/ring/status."""
     rl, calls = ringlink
     sync_ring, runs = sync_ring_in
     assert ring.ring_status()["last_skip"] is None
-    (rl / ".sync.lock").mkdir()  # another run holds it, taken just now
+    monkeypatch.setattr(sync_ring.time, "sleep", lambda s: None)
+    holder = try_lock(rl / ".sync.flock")  # another run holds it
+    assert holder is not None
 
     with pytest.raises(HTTPException) as e:
         ring.ring_sync()
@@ -190,10 +189,10 @@ def test_sync_while_locked_reports_busy_not_nothing(ringlink, ring_venv,
     skip = ring.ring_status()["last_skip"]
     assert skip["reason"] == "busy"
     assert "another sync is running" in skip["detail"]
-    assert (rl / ".sync.lock").exists()  # the holder's lock is left alone
+    assert ring.lock_held(rl / ".sync.flock")  # the holder keeps its lock
 
     # Once the holder is done, the next run clears the old skip.
-    (rl / ".sync.lock").rmdir()
+    release(holder)
     assert sync_ring.main() == 0
     assert runs == [1]
     assert ring.ring_status()["last_skip"] is None

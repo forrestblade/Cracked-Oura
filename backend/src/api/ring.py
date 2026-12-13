@@ -17,8 +17,8 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 
 from backend.src.pyexe import pid_alive, venv_python
-from backend.src.sync_lock import (  # noqa: F401  (LOCK_STALE_S re-exported)
-    LOCK_STALE_S, SKIP_FILE_NAME, lock_held,
+from backend.src.sync_lock import (
+    LOCK_FILE_NAME, SKIP_FILE_NAME, lock_held,
 )
 
 logger = logging.getLogger("RingLink")
@@ -30,7 +30,7 @@ ring_router = APIRouter()
 _default_ringlink = Path(__file__).resolve().parents[3] / "ringlink"
 RINGLINK = Path(os.environ.get("RINGLINK_DIR", str(_default_ringlink)))
 STATUS_FILE = RINGLINK / "ring_status.json"
-LOCK_DIR = RINGLINK / ".sync.lock"
+LOCK_FILE = RINGLINK / LOCK_FILE_NAME
 SKIP_FILE = RINGLINK / SKIP_FILE_NAME
 SYNC_SCRIPT = RINGLINK / "sync_ring.py"
 # ringlink's own venv (py3.10 for the Nordic dongle driver). RINGLINK_PYTHON
@@ -53,8 +53,6 @@ def _sync_available() -> bool:
     py = ringlink_python()
     return SYNC_SCRIPT.exists() and py is not None and py.exists()
 
-# LOCK_STALE_S (from sync_lock, shared with sync_ring.py): a lock older than
-# this belongs to a crashed run, so a new sync may start.
 HEARTBEAT_STALE_S = 240  # status not updated for this long = wedged
 
 
@@ -86,7 +84,7 @@ def _daemon_alive() -> bool:
 def ring_status():
     """Current ring link state for the UI indicator."""
     st = _read_status()
-    lock_active = lock_held(LOCK_DIR)
+    lock_active = lock_held(LOCK_FILE)
 
     heartbeat_fresh = False
     if st.get("updated_at"):
@@ -179,7 +177,7 @@ def ring_sync():
         if st.get("connected"):
             return {"message": "Ring is live — already syncing automatically."}
         return {"message": "Ring is napping — dock it ~5 s to sync now."}
-    if lock_held(LOCK_DIR):
+    if lock_held(LOCK_FILE):
         raise HTTPException(status_code=409, detail="sync already running")
     try:
         # A statement-level platform check lets type checkers skip the

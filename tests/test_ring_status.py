@@ -12,6 +12,7 @@ import pytest
 from fastapi import HTTPException
 
 from backend.src.api import ring
+from backend.src.sync_lock import release, try_lock
 
 
 @pytest.fixture
@@ -20,7 +21,7 @@ def rl(tmp_path, monkeypatch):
     d.mkdir()
     monkeypatch.setattr(ring, "RINGLINK", d)
     monkeypatch.setattr(ring, "STATUS_FILE", d / "ring_status.json")
-    monkeypatch.setattr(ring, "LOCK_DIR", d / ".sync.lock")
+    monkeypatch.setattr(ring, "LOCK_FILE", d / ".sync.flock")
     monkeypatch.setattr(ring, "SYNC_SCRIPT", d / "sync_ring.py")
     monkeypatch.setattr(ring, "RINGLINK_VENV", d / "venv310")
     monkeypatch.setenv("RINGLINK_PYTHON", sys.executable)
@@ -35,10 +36,21 @@ def status(rl, **st):
     (rl / "ring_status.json").write_text(json.dumps(st))
 
 
-def lock(rl, age_s=0):
-    (rl / ".sync.lock").mkdir()
-    t = time.time() - age_s
-    os.utime(rl / ".sync.lock", (t, t))
+_held: list[int] = []
+
+
+@pytest.fixture(autouse=True)
+def _release_locks():
+    yield
+    while _held:
+        release(_held.pop())
+
+
+def lock(rl):
+    """A running sync holds the lock (released after the test)."""
+    fd = try_lock(rl / ".sync.flock")
+    assert fd is not None
+    _held.append(fd)
 
 
 def daemon(rl):
@@ -80,7 +92,7 @@ def test_running_sync_with_heartbeat_is_syncing(rl):
 
 def test_running_sync_without_heartbeat_is_wedged(rl):
     status(rl, state="syncing", phase="draining", updated_at=ago(minutes=10))
-    lock(rl, age_s=60)
+    lock(rl)
     r = ring.ring_status()
     assert r["indicator"] == "error"
     assert "no heartbeat" in r["last_error"]
@@ -141,9 +153,12 @@ def test_fresh_sync_lock_is_409(rl):
     assert e.value.status_code == 409
 
 
-def test_stale_sync_lock_allows_a_new_sync(rl, monkeypatch):
+def test_lock_file_nobody_holds_allows_a_new_sync(rl, monkeypatch):
+    """A finished or killed run leaves the file but not the lock."""
     (rl / "sync_ring.py").write_text("")
-    lock(rl, age_s=ring.LOCK_STALE_S + 60)
+    lock(rl)
+    release(_held.pop())
+    assert (rl / ".sync.flock").exists()
     spawned = []
     monkeypatch.setattr(ring.subprocess, "Popen", lambda *a, **k: spawned.append(a))
     assert ring.ring_sync() == {"message": "sync started"}

@@ -15,7 +15,7 @@ RING_FILES = [
     "events.jsonl", "events.archive.jsonl", "decoded_events.jsonl",
     "battery_log.jsonl", "ring_status.json", "ring_cursor.txt",
     "sync_skip.json", "profile.json", "baselines.json",
-    "sync.log", "daemon.log", ".daemon.lock", ".sync.lock/x",
+    "sync.log", "daemon.log", ".daemon.lock", ".sync.flock", ".sync.lock/x",
     ".sync.lock.stale-123-abcdef12",
     "soft_reset.request", "dongle_reset.request",
     "events.tmp", "ring_status.tmp", "ring_cursor.tmp", "sync_skip.tmp",

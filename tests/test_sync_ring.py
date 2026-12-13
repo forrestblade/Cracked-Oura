@@ -10,6 +10,7 @@ import pytest
 
 import decode_events
 import sync_ring
+from backend.src.sync_lock import lock_held, release, try_lock
 
 
 @pytest.fixture
@@ -18,7 +19,7 @@ def sr(tmp_path, monkeypatch):
     recorded instead of slept, and the decode/export/ingest steps stubbed."""
     monkeypatch.setattr(sync_ring, "HERE", tmp_path)
     monkeypatch.setattr(sync_ring, "STATUS_FILE", tmp_path / "ring_status.json")
-    monkeypatch.setattr(sync_ring, "LOCK_DIR", tmp_path / ".sync.lock")
+    monkeypatch.setattr(sync_ring, "LOCK_FILE", tmp_path / ".sync.flock")
     monkeypatch.setattr(sync_ring, "BATTERY_LOG", tmp_path / "battery_log.jsonl")
     monkeypatch.setattr(sync_ring, "EVENTS_FILE", tmp_path / "events.jsonl")
     monkeypatch.setattr(sync_ring, "CURSOR_FILE", tmp_path / "ring_cursor.txt")
@@ -116,7 +117,7 @@ def test_successful_run_reports_ok_and_releases_lock(sr, monkeypatch, capsys):
     assert st["last_frames"] == 17 and st["connected"] is False
     assert st["last_sync_time"]
     assert sr.steps == ["decode", "export", "ingest"]
-    assert not sr.LOCK_DIR.exists()
+    assert sr._held is None and not lock_held(sr.LOCK_FILE)
     assert "sync complete" in capsys.readouterr().out
 
 
@@ -130,7 +131,7 @@ def test_failed_cycles_retry_then_report_the_error(sr, monkeypatch, capsys):
     assert st["last_error"] == "TimeoutError: scan found nothing"
     assert sr.steps == []
     assert sr.sleeps == [8] * (sr.CONNECT_CYCLES - 1)
-    assert not sr.LOCK_DIR.exists()
+    assert not lock_held(sr.LOCK_FILE)
     out = capsys.readouterr()
     # stdout and stderr both go to sync.log (ring.py redirects both)
     assert "reopening driver" in out.out
@@ -172,7 +173,7 @@ def test_ingest_exit_is_recorded_and_reraised(sr, monkeypatch):
     st = sr.read_status()
     assert st["last_sync_ok"] is False
     assert st["last_error"] == "ingest failed (exit 2)"
-    assert not sr.LOCK_DIR.exists()
+    assert not lock_held(sr.LOCK_FILE)
 
 
 def test_decode_error_is_reported(sr, monkeypatch):
@@ -196,148 +197,60 @@ def test_running_daemon_skips_the_one_shot(sr, monkeypatch, capsys):
     assert "daemon is running" in capsys.readouterr().out
 
 
-def test_fresh_lock_skips(sr, monkeypatch, capsys):
+@pytest.fixture
+def other_run(sr):
+    """Another run holding the lock (a second descriptor conflicts with
+    ours even in the same process, as it would from another process)."""
+    fd = try_lock(sr.LOCK_FILE)
+    assert fd is not None
+    yield fd
+    try:
+        release(fd)
+    except OSError:
+        pass  # the test released it already
+
+
+def test_held_lock_skips_after_retrying(sr, monkeypatch, capsys, other_run):
     calls = session_results(monkeypatch, 1)
-    sr.LOCK_DIR.mkdir()
     assert sr.main() == 0
     assert calls == []
-    assert sr.LOCK_DIR.exists()  # someone else's lock is left alone
+    assert sr.sleeps == [sr.LOCK_WAIT_S] * (sr.LOCK_TRIES - 1)
+    assert lock_held(sr.LOCK_FILE)  # the other run's lock is untouched
     assert "another sync is running" in capsys.readouterr().out
 
 
-def test_stale_lock_is_broken(sr, monkeypatch):
-    calls = session_results(monkeypatch, 2)
-    sr.LOCK_DIR.mkdir()
+def test_lock_freed_while_retrying_is_taken(sr, monkeypatch, other_run):
+    """The backend's lock_held() look, or a run just ending, holds the lock
+    for an instant; a run starting then waits it out instead of skipping."""
+    calls = session_results(monkeypatch, 1)
+    monkeypatch.setattr(sr.time, "sleep", lambda s: release(other_run))
+    assert sr.main() == 0
+    assert calls == [1]
+    assert sr.read_skip() is None
+
+
+def test_lock_file_left_by_an_earlier_run_does_not_block(sr, monkeypatch):
+    """The file stays after a run; only a held lock counts, however old."""
+    calls = session_results(monkeypatch, 1, 2)
+    assert sr.main() == 0
+    assert sr.LOCK_FILE.exists()
     old = time.time() - 3600
-    os.utime(sr.LOCK_DIR, (old, old))
+    os.utime(sr.LOCK_FILE, (old, old))
+    assert sr.main() == 0
+    assert calls == [1, 1]
+
+
+def test_lock_directory_from_an_older_version_is_ignored(sr, monkeypatch):
+    calls = session_results(monkeypatch, 1)
+    (sr.HERE / ".sync.lock").mkdir()  # fresh, as an old version left it
     assert sr.main() == 0
     assert calls == [1]
-    assert not sr.LOCK_DIR.exists()
-
-
-def age_lock(lock, seconds):
-    old = time.time() - seconds
-    os.utime(lock, (old, old))
-
-
-def hook_first_lock_id(sr, monkeypatch, before):
-    """Run before() just before the first _lock_id() look at a held lock."""
-    real = sr._lock_id
-    state = {"done": False}
-
-    def hooked():
-        if not state["done"]:
-            state["done"] = True
-            found = real()
-            before()
-            return found
-        return real()
-
-    monkeypatch.setattr(sr, "_lock_id", hooked)
-
-
-def test_lock_released_between_mkdir_and_stat_is_taken(sr, monkeypatch):
-    """The holder finishes between our failed mkdir and the look at its
-    lock: the run takes the free lock, no crash."""
-    calls = session_results(monkeypatch, 1)
-    sr.LOCK_DIR.mkdir()
-    real = sr._lock_id
-    state = {"done": False}
-
-    def released():
-        if not state["done"]:
-            state["done"] = True
-            sr.LOCK_DIR.rmdir()
-        return real()
-
-    monkeypatch.setattr(sr, "_lock_id", released)
-    assert sr.main() == 0
-    assert calls == [1]
-    assert not sr.LOCK_DIR.exists()
-
-
-def test_stale_lock_broken_by_another_run_first(sr, monkeypatch):
-    """Two runs find the same stale lock; the other one removes it first."""
-    calls = session_results(monkeypatch, 1)
-    sr.LOCK_DIR.mkdir()
-    age_lock(sr.LOCK_DIR, 3600)
-    hook_first_lock_id(sr, monkeypatch, sr.LOCK_DIR.rmdir)
-    assert sr.main() == 0
-    assert calls == [1]
-    assert not sr.LOCK_DIR.exists()
-
-
-def test_stale_lock_retaken_before_we_break_it_is_left_alone(sr, monkeypatch):
-    """Two runs find the same stale lock. The other run breaks it and takes
-    a new lock before we get to it. We must not remove that new lock."""
-    calls = session_results(monkeypatch, 1)
-    lock = sr.LOCK_DIR
-    lock.mkdir()
-    age_lock(lock, 3600)
-
-    def other_run_breaks_and_retakes():
-        lock.rmdir()
-        lock.mkdir()
-
-    hook_first_lock_id(sr, monkeypatch, other_run_breaks_and_retakes)
-    assert sr.main() == 0
-    assert calls == []
-    assert sr.read_skip()["reason"] == "busy"
-    assert lock.exists()  # the other run's lock is still there
-    assert time.time() - lock.stat().st_mtime < 60  # and it is the new one
-    assert sorted(p.name for p in lock.parent.glob(".sync.lock*")) == [".sync.lock"]
-
-
-def test_stale_lock_retaken_after_we_break_it_skips(sr, monkeypatch):
-    """We break the stale lock; the other run takes it again before our
-    mkdir. We skip as busy instead of crashing."""
-    calls = session_results(monkeypatch, 1)
-    lock = sr.LOCK_DIR
-    lock.mkdir()
-    age_lock(lock, 3600)
-    real_remove = sr._remove_lock_if
-
-    def broken_then_retaken(expected):
-        real_remove(expected)
-        lock.mkdir()  # the other run's mkdir
-
-    monkeypatch.setattr(sr, "_remove_lock_if", broken_then_retaken)
-    assert sr.main() == 0
-    assert calls == []
-    assert sr.read_skip()["reason"] == "busy"
-    assert lock.exists()  # the other run's lock is left alone
-
-
-def test_run_does_not_remove_a_lock_taken_after_its_own_was_broken(sr, monkeypatch):
-    """A run that outlives LOCK_STALE_S has its lock broken and retaken by
-    another run; at the end it must leave the other run's lock alone."""
-    lock = sr.LOCK_DIR
-
-    def slow_session():
-        lock.rmdir()  # another run breaks ours as stale ...
-        lock.mkdir()  # ... and takes its own
-        age_lock(lock, -5)  # a different mtime than ours, as in real life
-        return 1
-
-    monkeypatch.setattr(sr, "run_ring_session", slow_session)
-    assert sr.main() == 0
-    assert lock.exists()
-    assert sorted(p.name for p in lock.parent.glob(".sync.lock*")) == [".sync.lock"]
-
-
-def test_remove_lock_if_puts_back_a_different_lock(sr):
-    sr.LOCK_DIR.mkdir()
-    before = sr._lock_id()
-    sr._remove_lock_if((before[0], before[1] - 1))
-    assert sr._lock_id() == before
-    assert sorted(p.name for p in sr.LOCK_DIR.parent.glob(".sync.lock*")) == [".sync.lock"]
 
 
 # A run that finds the lock held must say so where the backend can read it;
 # printing to sync.log alone left "Sync now" doing nothing with no reason.
-def test_skip_on_held_lock_records_why(sr, monkeypatch):
+def test_skip_on_held_lock_records_why(sr, monkeypatch, other_run):
     session_results(monkeypatch, 1)
-    sr.LOCK_DIR.mkdir()
     assert sr.main() == 0
     skip = sr.read_skip()
     assert skip["reason"] == "busy"

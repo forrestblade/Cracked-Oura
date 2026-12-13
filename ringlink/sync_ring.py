@@ -15,22 +15,21 @@ import os
 import sys
 import time
 import traceback
-import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-# Repo root, for the lock settings shared with the backend (stdlib only).
+# Repo root, for the lock shared with the backend (stdlib only).
 sys.path.insert(1, str(HERE.parent))
 
 from pyexe import pid_alive  # noqa: E402,F401  (ring_daemon imports it from here)
 from backend.src.sync_lock import (  # noqa: E402
-    LOCK_STALE_S, SKIP_FILE_NAME,
+    LOCK_FILE_NAME, SKIP_FILE_NAME, release, try_lock,
 )
 
 STATUS_FILE = HERE / "ring_status.json"
-LOCK_DIR = HERE / ".sync.lock"
+LOCK_FILE = HERE / LOCK_FILE_NAME
 BATTERY_LOG = HERE / "battery_log.jsonl"
 EVENTS_FILE = HERE / "events.jsonl"
 CURSOR_FILE = HERE / "ring_cursor.txt"
@@ -243,86 +242,38 @@ def run_ring_session() -> int:
             pass
 
 
-# The lock this run holds, as (inode, mtime in ns). A lock directory is
-# never written to, so the pair names one lock: a lock taken again after it
-# was removed has a new mtime even if the inode number is reused.
-_held: tuple[int, int] | None = None
+# How often a run tries the lock before it skips as busy, LOCK_WAIT_S
+# apart. The backend's lock_held() holds the lock for an instant when it
+# looks, and a run must not skip because of that look.
+LOCK_TRIES = 20
+LOCK_WAIT_S = 0.1
 
-
-def _lock_id() -> tuple[int, int] | None:
-    """(inode, mtime ns) of the lock directory, or None when there is none."""
-    try:
-        st = LOCK_DIR.stat()
-    except FileNotFoundError:
-        return None
-    return st.st_ino, st.st_mtime_ns
-
-
-def _remove_lock_if(expected: tuple[int, int]) -> None:
-    """Remove the lock only if it is still the one identified by `expected`.
-
-    A check followed by rmdir could remove a lock another run took in
-    between. Instead the lock is first moved aside with one atomic rename,
-    and the moved directory is compared: if it is a different lock, it goes
-    back. Only a third run taking the lock in the instant it is moved aside
-    can still get past this."""
-    aside = LOCK_DIR.with_name(
-        f"{LOCK_DIR.name}.stale-{os.getpid()}-{uuid.uuid4().hex[:8]}")
-    try:
-        LOCK_DIR.rename(aside)
-    except FileNotFoundError:
-        return  # already gone
-    try:
-        st = aside.stat()
-        moved = (st.st_ino, st.st_mtime_ns)
-    except FileNotFoundError:
-        return
-    if moved == expected:
-        aside.rmdir()
-        return
-    try:
-        aside.rename(LOCK_DIR)  # another run's lock: put it back
-    except OSError:
-        aside.rmdir()  # a third run holds the lock now; theirs stays
+# The descriptor holding this run's lock; the OS drops the lock when the
+# process exits, crash or kill included.
+_held: int | None = None
 
 
 def take_lock() -> bool:
-    """Take the one-shot sync lock. False (with the skip recorded) when
-    another run holds it. A stale lock (LOCK_STALE_S, the same limit the
-    backend uses) is broken. The lock can vanish or be retaken by another
-    run between any two of these steps; neither may crash the run or
-    remove the other run's lock."""
+    """Take the one-shot sync lock for this run. False (with the skip
+    recorded) when another run holds it."""
     global _held
-    try:
-        LOCK_DIR.mkdir()
-        _held = _lock_id()
-        return True
-    except FileExistsError:
-        pass
-    found = _lock_id()
-    if found is not None:  # None = released since our mkdir
-        age = time.time() - found[1] / 1e9
-        if age < LOCK_STALE_S:
-            record_skip("busy", "another sync is running "
-                        f"(lock taken {int(age)} s ago), skipping")
-            return False
-        _remove_lock_if(found)  # stale: break exactly that lock
-    try:
-        LOCK_DIR.mkdir()
-        _held = _lock_id()
-        return True
-    except FileExistsError:
-        record_skip("busy", "another sync took the lock first, skipping")
-        return False
+    for attempt in range(LOCK_TRIES):
+        if attempt:
+            time.sleep(LOCK_WAIT_S)
+        fd = try_lock(LOCK_FILE)
+        if fd is not None:
+            _held = fd
+            return True
+    record_skip("busy", "another sync is running, skipping")
+    return False
 
 
 def release_lock() -> None:
-    """Remove this run's lock, but not one another run took after ours was
-    broken as stale."""
+    """Give this run's lock back (the OS would at exit anyway)."""
     global _held
     if _held is not None:
-        _remove_lock_if(_held)
-        _held = None
+        fd, _held = _held, None
+        release(fd)
 
 
 def main():
