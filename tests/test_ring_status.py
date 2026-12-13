@@ -1,0 +1,181 @@
+"""backend/src/api/ring.py: the indicator the header shows, and the sync.log
+a manual 'Sync now' writes to."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi import HTTPException
+
+from backend.src.api import ring
+
+
+@pytest.fixture
+def rl(tmp_path, monkeypatch):
+    d = tmp_path / "ringlink"
+    d.mkdir()
+    monkeypatch.setattr(ring, "RINGLINK", d)
+    monkeypatch.setattr(ring, "STATUS_FILE", d / "ring_status.json")
+    monkeypatch.setattr(ring, "LOCK_DIR", d / ".sync.lock")
+    monkeypatch.setattr(ring, "SYNC_SCRIPT", d / "sync_ring.py")
+    monkeypatch.setattr(ring, "RINGLINK_VENV", d / "venv310")
+    monkeypatch.setenv("RINGLINK_PYTHON", sys.executable)
+    return d
+
+
+def ago(**kw) -> str:
+    return (datetime.now(timezone.utc) - timedelta(**kw)).isoformat()
+
+
+def status(rl, **st):
+    (rl / "ring_status.json").write_text(json.dumps(st))
+
+
+def lock(rl, age_s=0):
+    (rl / ".sync.lock").mkdir()
+    t = time.time() - age_s
+    os.utime(rl / ".sync.lock", (t, t))
+
+
+def daemon(rl):
+    (rl / ".daemon.lock").write_text(f"{os.getpid()}\n")
+
+
+def test_no_status_file_is_an_error(rl):
+    r = ring.ring_status()
+    assert r["indicator"] == "error"
+    assert r["syncing"] is False and r["live"] is False
+
+
+def test_recent_good_sync_is_ok(rl):
+    status(rl, state="idle", last_sync_ok=True, last_sync_time=ago(minutes=5),
+           updated_at=ago(minutes=5), battery=71)
+    r = ring.ring_status()
+    assert r["indicator"] == "ok" and r["battery"] == 71
+
+
+def test_old_good_sync_is_stale(rl):
+    status(rl, state="idle", last_sync_ok=True, last_sync_time=ago(hours=2),
+           updated_at=ago(hours=2))
+    assert ring.ring_status()["indicator"] == "stale"
+
+
+def test_failed_sync_shows_its_error(rl):
+    status(rl, state="idle", last_sync_ok=False, last_error="TimeoutError: x",
+           updated_at=ago(minutes=1))
+    r = ring.ring_status()
+    assert r["indicator"] == "error" and r["last_error"] == "TimeoutError: x"
+
+
+def test_running_sync_with_heartbeat_is_syncing(rl):
+    status(rl, state="syncing", phase="draining", updated_at=ago(seconds=10))
+    lock(rl)
+    r = ring.ring_status()
+    assert r["indicator"] == "syncing" and r["syncing"] is True
+
+
+def test_running_sync_without_heartbeat_is_wedged(rl):
+    status(rl, state="syncing", phase="draining", updated_at=ago(minutes=10))
+    lock(rl, age_s=60)
+    r = ring.ring_status()
+    assert r["indicator"] == "error"
+    assert "no heartbeat" in r["last_error"]
+
+
+def test_syncing_state_without_lock_is_not_syncing(rl):
+    """A sync killed hard leaves state=syncing behind but no lock."""
+    status(rl, state="syncing", updated_at=ago(seconds=5),
+           last_sync_ok=True, last_sync_time=ago(minutes=3))
+    r = ring.ring_status()
+    assert r["syncing"] is False and r["indicator"] == "ok"
+
+
+def test_live_daemon_connected_is_ok(rl):
+    daemon(rl)
+    status(rl, state="live", phase="live", connected=True, updated_at=ago(seconds=5))
+    r = ring.ring_status()
+    assert r["indicator"] == "ok" and r["live"] is True
+
+
+@pytest.mark.parametrize("phase", ["connecting", "retry_wait", "reconnect_wait",
+                                   "dongle_reset"])
+def test_live_daemon_between_connections_is_waiting(rl, phase):
+    daemon(rl)
+    status(rl, state="live", phase=phase, updated_at=ago(seconds=5))
+    r = ring.ring_status()
+    assert r["indicator"] == "waiting" and r["waiting"] is True
+    assert r["syncing"] is False
+
+
+def test_live_daemon_without_heartbeat_is_wedged(rl):
+    daemon(rl)
+    status(rl, state="live", phase="live", updated_at=ago(minutes=30))
+    assert ring.ring_status()["indicator"] == "error"
+
+
+def test_live_state_with_dead_daemon_falls_back_to_last_sync(rl):
+    (rl / ".daemon.lock").write_text("999999999\n")
+    status(rl, state="live", phase="live", updated_at=ago(seconds=5),
+           last_sync_ok=True, last_sync_time=ago(minutes=2))
+    r = ring.ring_status()
+    assert r["live"] is False and r["indicator"] == "ok"
+
+
+def test_bad_timestamps_do_not_break_the_endpoint(rl):
+    status(rl, state="idle", last_sync_ok=True, last_sync_time="yesterday",
+           updated_at="soon")
+    assert ring.ring_status()["indicator"] == "stale"
+
+
+# --- Sync now ----------------------------------------------------------------
+
+def test_fresh_sync_lock_is_409(rl):
+    (rl / "sync_ring.py").write_text("")
+    lock(rl)
+    with pytest.raises(HTTPException) as e:
+        ring.ring_sync()
+    assert e.value.status_code == 409
+
+
+def test_stale_sync_lock_allows_a_new_sync(rl, monkeypatch):
+    (rl / "sync_ring.py").write_text("")
+    lock(rl, age_s=ring.LOCK_STALE_S + 60)
+    spawned = []
+    monkeypatch.setattr(ring.subprocess, "Popen", lambda *a, **k: spawned.append(a))
+    assert ring.ring_sync() == {"message": "sync started"}
+    assert len(spawned) == 1
+
+
+def test_spawn_failure_is_500(rl, monkeypatch):
+    (rl / "sync_ring.py").write_text("")
+
+    def boom(*a, **k):
+        raise OSError("exec format error")
+
+    monkeypatch.setattr(ring.subprocess, "Popen", boom)
+    with pytest.raises(HTTPException) as e:
+        ring.ring_sync()
+    assert e.value.status_code == 500 and "exec format error" in e.value.detail
+
+
+def test_sync_output_and_errors_land_in_sync_log(rl):
+    """Real child process: stdout and stderr both append to sync.log."""
+    (rl / "sync.log").write_text("earlier run\n")
+    (rl / "sync_ring.py").write_text(
+        "import sys\n"
+        "print('[sync] cycle 1/2 failed')\n"
+        "sys.stderr.write('Traceback: RuntimeError: SD_RPC\\n')\n"
+        "sys.exit(1)\n")
+    assert ring.ring_sync() == {"message": "sync started"}
+    log = rl / "sync.log"
+    deadline = time.time() + 20
+    while "SD_RPC" not in log.read_text() and time.time() < deadline:
+        time.sleep(0.1)
+    text = log.read_text()
+    assert text.startswith("earlier run\n")
+    assert "[sync] cycle 1/2 failed" in text
+    assert "Traceback: RuntimeError: SD_RPC" in text
