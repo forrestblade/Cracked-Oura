@@ -5,7 +5,8 @@ firmware (connectivity_4.1.4_usb_with_s132_5.1.0), driven by pc-ble-driver-py.
 Port of the documented open_oura BLE conversation (tag|len|payload frames,
 AES-ECB app auth). Run inside the ring-local/nrf310 venv (Python 3.10):
 
-    nrf310/Scripts/python.exe oura_ring.py [--port COMx] <command>
+    nrf310/Scripts/python.exe oura_ring.py [--port COMx] <command>   (Windows)
+    nrf310/bin/python oura_ring.py [--port /dev/tty...] <command>   (elsewhere)
 
 Commands:
     ports              list candidate serial ports

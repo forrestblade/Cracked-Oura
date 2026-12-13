@@ -142,13 +142,19 @@ Notes:
   on macOS and `~/.local/share/CrackedOura` on Linux. Set
   `CRACKED_OURA_DATA_DIR` to use another folder. Nothing is created until the
   app starts; importing the backend writes nothing.
-- Several paths are still Windows venv layouts (`venv310/Scripts/python.exe`
-  in `backend/src/api/ring.py` and the shell helpers,
-  `backend/venv/Scripts/python.exe` in `decode_events.py ingest`). On other
-  systems the "Sync now" button and `decode_events.py ingest` need those
-  paths adjusted.
+- Python interpreters are found per OS: `<venv>/Scripts/python.exe` on
+  Windows, `<venv>/bin/python` elsewhere, else the running interpreter
+  (`backend/src/pyexe.py`, `ringlink/pyexe.py`). Overrides:
+  `RINGLINK_PYTHON` for the "Sync now" button (default `ringlink/venv310`),
+  `CRACKED_OURA_PYTHON` for `decode_events.py ingest` and the Electron dev
+  backend (default `backend/venv`). The Quick start below shows the Windows
+  layout; on macOS and Linux use `./venv310/bin/python`.
+- The shell helpers (`sync_dashboard.sh`, `flash_dongle.sh`,
+  `install_*task.sh`) and the USB dongle reset stay Windows-only; elsewhere a
+  wedged dongle has to be replugged by hand.
 - Tests: `pip install -r backend/requirements.txt && pytest` from the repo
-  root (Python 3.13). CI runs them plus the frontend type-check and build
+  root (Python 3.13), and `npm run test:electron` in `frontend/`. CI runs
+  them plus the frontend type-check and build
   (`.github/workflows/ci.yml`).
 
 ## Quick start
