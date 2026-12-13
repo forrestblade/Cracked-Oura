@@ -46,6 +46,9 @@ def test_ingest_without_backend_python_exits_clearly(no_override, monkeypatch):
     msg = str(e.value)
     assert "backend python not found" in msg
     assert "CRACKED_OURA_PYTHON" in msg and str(no_override) in msg
+    sub = ("Scripts", "python.exe") if sys.platform == "win32" else ("bin", "python")
+    assert str(no_override.joinpath(*sub)) in msg
+    assert "None" not in msg
     assert ran == []
 
 
@@ -54,6 +57,7 @@ def test_ingest_missing_override_exits(no_override, monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as e:
         de.cmd_ingest()
     assert "CRACKED_OURA_PYTHON" in str(e.value)
+    assert str(tmp_path / "nope" / "python") in str(e.value)
 
 
 def test_ingest_runs_resolved_python_end_to_end(exported, no_override,  # noqa: F811

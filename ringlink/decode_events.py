@@ -521,9 +521,14 @@ def backend_python() -> Path | None:
 
 def cmd_ingest():
     venv_py = backend_python()
-    if venv_py is None or not venv_py.exists():
-        sys.exit(f"Cracked-Oura backend python not found: {venv_py} "
+    if venv_py is None:
+        sub = ("Scripts", "python.exe") if sys.platform == "win32" else ("bin", "python")
+        sys.exit(f"Cracked-Oura backend python not found: "
+                 f"{BACKEND_VENV.joinpath(*sub)} does not exist "
                  f"(set {BACKEND_PYTHON_ENV} or create {BACKEND_VENV})")
+    if not venv_py.exists():
+        sys.exit(f"Cracked-Oura backend python not found: {venv_py} "
+                 f"(from {BACKEND_PYTHON_ENV}) does not exist")
     if not EXPORT_ZIP.exists():
         sys.exit(f"run `export` first — {EXPORT_ZIP} missing")
     code = INGEST_SNIPPET.format(cracked=CRACKED, zip=EXPORT_ZIP)
