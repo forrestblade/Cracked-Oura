@@ -40,7 +40,13 @@ jobs:
         run: npm run test:electron
 
   backend:
-    runs-on: ubuntu-latest
+    # The sync and parsing code runs on the user's machine, so test it on
+    # Linux and macOS. Windows is not in the matrix yet.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -49,4 +55,7 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - run: pip install -r backend/requirements.txt
-      - run: python -m pytest -q
+      - name: Lint tests (unused imports, undefined names)
+        run: python -m flake8 --select=F tests
+      - name: Tests (sync, parsing, ingestion, API)
+        run: python -m pytest -q -ra
