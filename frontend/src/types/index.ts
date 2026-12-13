@@ -17,6 +17,8 @@ export interface WidgetConfig {
     [key: string]: any;
 }
 
+export type DateRange = NonNullable<WidgetConfig['dateRange']>;
+
 export interface WidgetInstance {
     id: string;
     type: string;

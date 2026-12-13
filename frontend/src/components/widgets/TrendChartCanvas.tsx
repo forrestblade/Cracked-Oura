@@ -9,6 +9,7 @@ import {
     Filler,
     Legend,
     type ChartOptions,
+    type Plugin,
     type ScriptableContext
 } from 'chart.js';
 import { Line } from 'react-chartjs-2';
@@ -207,12 +208,14 @@ export function TrendChartCanvas({ data, dataKey, dataKeys, title, color, showPo
     };
 
     // Custom plugin to draw vertical line on hover
-    const verticalLinePlugin = {
+    const verticalLinePlugin: Plugin<'line'> = {
         id: 'verticalLine',
-        afterDraw: (chart: any) => {
-            if (chart.tooltip?._active?.length) {
+        afterDraw: (chart) => {
+            // getActiveElements() returns the same list as the private _active.
+            const active = chart.tooltip?.getActiveElements() ?? [];
+            if (active.length) {
                 const ctx = chart.ctx;
-                const x = chart.tooltip._active[0].element.x;
+                const x = active[0].element.x;
                 const topY = chart.scales.y.top;
                 const bottomY = chart.scales.y.bottom;
 
