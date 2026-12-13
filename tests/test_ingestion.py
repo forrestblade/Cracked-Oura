@@ -282,3 +282,19 @@ def test_batch_upsert_splits_large_inputs(session):
                              bpm=60, source="") for i in range(2500)]
     b._batch_upsert(models.HeartRate, data, ["timestamp"], batch_size=1000)
     assert len(rows(session, models.HeartRate)) == 2500
+
+
+def test_rows_without_a_timestamp_are_skipped_not_fatal(session, tmp_path):
+    """One bad timestamp used to fail the whole batch with a NOT NULL error
+    and abort the files after it."""
+    write(tmp_path / "heartrate.csv",
+          "timestamp;bpm;source\n2026-01-01T01:00:00;60;rest\n;61;rest\nbad;62;rest\n")
+    write(tmp_path / "temperature.csv", "timestamp;skin_temp\n;93.0\n2026-01-01T01:00:00;93.2\n")
+    write(tmp_path / "ringbatterylevel.csv",
+          "timestamp;level;charging;in_charger\nnope;50;0;0\n2026-01-01T08:00:00;87;0;0\n")
+    write(tmp_path / "ringconfiguration.csv", "id;firmware_version\nC;2.9.1\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    assert [r.bpm for r in rows(session, models.HeartRate)] == [60]
+    assert [r.skin_temp for r in rows(session, models.Temperature)] == [93.2]
+    assert [r.level for r in rows(session, models.RingBattery)] == [87]
+    assert len(rows(session, models.RingConfiguration)) == 1

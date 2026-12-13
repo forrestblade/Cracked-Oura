@@ -24,10 +24,12 @@ class CommonProcessor(IngestionBase):
         for _, row in df.iterrows():
             try:
                 bpm = self._parse_int(row.get("bpm"))
-                if bpm is None:
+                ts = self._parse_datetime(row.get("timestamp"))
+                # timestamp is the primary key: one NULL fails the batch
+                if bpm is None or ts is None:
                     continue
                 hr = HeartRate(
-                    timestamp=self._parse_datetime(row.get("timestamp")),
+                    timestamp=ts,
                     bpm=bpm,
                     source=row.get("source") or "",
                 )
@@ -46,11 +48,12 @@ class CommonProcessor(IngestionBase):
         for _, row in df.iterrows():
             try:
                 skin_temp = self._parse_float(row.get("skin_temp"))
-                if skin_temp is None:
+                ts = self._parse_datetime(row.get("timestamp"))
+                if skin_temp is None or ts is None:
                     continue
 
                 temp = Temperature(
-                    timestamp=self._parse_datetime(row.get("timestamp")),
+                    timestamp=ts,
                     skin_temp=skin_temp,
                 )
                 records.append(temp)
@@ -63,8 +66,11 @@ class CommonProcessor(IngestionBase):
         records = []
         for _, row in df.iterrows():
             try:
+                ts = self._parse_datetime(row.get("timestamp"))
+                if ts is None:
+                    continue
                 batt = RingBattery(
-                    timestamp=self._parse_datetime(row.get("timestamp")),
+                    timestamp=ts,
                     level=self._parse_int(row.get("level")),
                     charging=bool(self._parse_int(row.get("charging"))),
                     in_charger=bool(self._parse_int(row.get("in_charger"))),
