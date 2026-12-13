@@ -16,6 +16,9 @@ export interface RingStatusData {
     last_sync_time?: string | null;
     last_frames?: number | null;
     last_error?: string | null;
+    // Why the last sync did nothing, e.g. reason "busy" while another run
+    // holds the lock. Cleared when a run takes the lock.
+    last_skip?: { reason: string; detail?: string; at?: string } | null;
 }
 
 const DOT_COLOR: Record<string, string> = {
@@ -84,6 +87,9 @@ export const RingStatus = () => {
         `last sync: ${agoText(status.last_sync_time)}`,
         status.last_frames != null ? `${status.last_frames} frames` : null,
         status.last_error ? `error: ${status.last_error}` : null,
+        status.last_skip
+            ? `last sync skipped (${status.last_skip.reason}) ${agoText(status.last_skip.at)}`
+            : null,
     ].filter(Boolean).join(' · ');
 
     const onSync = () => {
