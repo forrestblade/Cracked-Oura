@@ -113,7 +113,7 @@ async def get_dashboard_config():
 async def save_dashboard_config(request: DashboardConfigRequest):
     """Saves the dashboard configuration."""
     try:
-        update_data = {}
+        update_data: dict[str, Any] = {}
         if request.dashboards is not None:
             update_data["dashboards"] = [d.dict() for d in request.dashboards]
         if request.activeDashboardId is not None:

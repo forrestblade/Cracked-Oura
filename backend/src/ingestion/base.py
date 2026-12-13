@@ -58,7 +58,8 @@ class IngestionBase:
                     if line.startswith('"') and line.endswith('"'):
                         line = line[1:-1]
 
-                    parts = line.split(";")
+                    # Optional: padded with None here and below.
+                    parts: List[Optional[str]] = list(line.split(";"))
                     # Pad missing start columns with None
                     padded_parts = [None] * offset + parts
                     new_rows.append(padded_parts)
@@ -77,7 +78,7 @@ class IngestionBase:
             if line.startswith('"') and line.endswith('"'):
                 line = line[1:-1]
 
-            parts = line.split(";")
+            parts = list(line.split(";"))
 
             # Auto-generate ID if missing but header expects it
             if len(parts) == len(header) - 1 and header[0] == "id":

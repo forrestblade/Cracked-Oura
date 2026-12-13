@@ -172,7 +172,8 @@ Rules:
     # -- Agent loop ----------------------------------------------------------
 
     def chat(self, history: List[Dict[str, str]]) -> Dict[str, Any]:
-        messages = [
+        # Content starts as text; tool turns append lists of blocks.
+        messages: List[Dict[str, Any]] = [
             {"role": m["role"], "content": m["content"]}
             for m in history
             if m.get("role") in ("user", "assistant") and m.get("content")
