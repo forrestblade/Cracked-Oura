@@ -281,14 +281,21 @@ def query_data(
         else:
             value_expr = column
 
-        # Determine Date Column (Day vs Timestamp)
+        # Date column: `day` for daily rows, `timestamp` for samples, the
+        # start time for tags. Ring configuration has no time axis: its rows
+        # come back with date None and the date filters do not apply.
         # getattr: the models share no base class that declares these.
-        if domain in ["heart_rate", "temperature", "ring_battery"]:
-            date_col = getattr(model, "timestamp")
-        else:
-            date_col = (
-                model.day if hasattr(model, "day") else getattr(model, "timestamp")
-            )
+        date_attr = next(
+            (c for c in ("day", "timestamp", "start_time")
+             if c in model.__table__.columns),
+            None,
+        )
+        if date_attr is None:
+            rows = db.execute(
+                select(value_expr).order_by(*model.__table__.primary_key)
+            ).all()
+            return [{"date": None, "value": row[0]} for row in rows]
+        date_col = getattr(model, date_attr)
 
         query = select(date_col, value_expr).order_by(date_col)
 
