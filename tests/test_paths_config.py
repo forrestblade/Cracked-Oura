@@ -227,3 +227,25 @@ def test_config_follows_the_fallback_data_folder(monkeypatch, tmp_path, home):
     assert Path(cm.config_path) == fallback / "oura_config.json"
     assert read(cm.config_path)["email"] == "a@b.c"
     assert cm.get_config()["email"] == "a@b.c"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_failed_chmod_keeps_the_data_dir(no_override, home, monkeypatch, caplog):
+    """A folder that exists but cannot be narrowed (owned by another user, a
+    read-only or non-POSIX mount) is still the data folder: moving to the
+    fallback would hide the user's database. The log says why."""
+    monkeypatch.setattr(paths.sys, "platform", "linux")
+    data = home / ".local" / "share" / paths.APP_NAME
+    data.mkdir(parents=True)
+    data.chmod(0o755)
+
+    def refuse(self, mode, **kw):
+        raise PermissionError(1, "Operation not permitted", str(self))
+
+    monkeypatch.setattr(paths.Path, "chmod", refuse)
+    with caplog.at_level("WARNING", logger="Paths"):
+        got = paths.get_user_data_dir()
+    assert got == data
+    assert not (home / ".cracked_oura").exists()
+    assert "Could not make" in caplog.text and str(data) in caplog.text
+    assert "Operation not permitted" in caplog.text

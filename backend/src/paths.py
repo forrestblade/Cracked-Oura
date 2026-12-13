@@ -37,14 +37,22 @@ def user_data_dir() -> Path:
 def _make_private_dir(path: Path, tighten_existing: bool) -> None:
     """Create `path` readable by its owner only (0700): it holds the health
     database, the log and the Claude tokens. With tighten_existing, a folder
-    an older version made with default permissions is narrowed too. POSIX
-    modes only; on Windows the folder sits in the user's own profile."""
+    an older version made with default permissions is narrowed too; if that
+    chmod fails the folder is kept and a warning logged. POSIX modes only;
+    on Windows the folder sits in the user's own profile."""
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     if os.name != "posix" or not tighten_existing:
         return
     mode = path.stat().st_mode & 0o777
     if mode & 0o077:
-        path.chmod(mode & 0o700)
+        try:
+            path.chmod(mode & 0o700)
+        except OSError as e:
+            # The folder is there and usable; moving to the fallback would
+            # hide the user's database. Keep it and say why it is not private.
+            logger.warning(
+                f"Could not make {path} private (mode {mode:o} kept): {e}"
+            )
 
 
 def get_user_data_dir() -> Path:
