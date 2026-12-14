@@ -168,14 +168,11 @@ export function normalizeTimeSeriesData(
         // Sort data by date
         const sorted = [...(data || [])].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
-        // Determine boundaries
-        let startDateStr = sorted.length > 0 ? sorted[0].date.split('T')[0] : (requestedStart || new Date().toISOString().split('T')[0]);
-        let endDateStr = sorted.length > 0 ? sorted[sorted.length - 1].date.split('T')[0] : (requestedEnd || new Date().toISOString().split('T')[0]);
-
-        // Override with requested dates if provided (strip any time part —
-        // the daily branch works on whole days only)
-        if (requestedStart) startDateStr = requestedStart.split('T')[0];
-        if (requestedEnd) endDateStr = requestedEnd.split('T')[0];
+        // Boundaries: the requested days, else the data's own first and
+        // last day (with no data both were requested, see the top). Any
+        // time part is dropped: the daily branch works on whole days only.
+        const startDateStr = (requestedStart || sorted[0].date).split('T')[0];
+        const endDateStr = (requestedEnd || sorted[sorted.length - 1].date).split('T')[0];
 
         const filledData: TimeSeriesPoint[] = [];
         let current = parseISO(startDateStr);
