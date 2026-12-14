@@ -10,6 +10,7 @@ import {
 } from 'chart.js';
 import { Bar } from 'react-chartjs-2';
 import { useTheme } from '@/components/theme-provider';
+import { tickLabel, tooltipTitle } from '@/lib/chart-labels';
 
 // Register ChartJS components
 ChartJS.register(
@@ -62,6 +63,9 @@ export function BarChartCanvas({ data, dataKey, categoryKey = "name", color = "#
                 bodyColor: isDark ? '#f3f4f6' : '#111827',
                 borderColor: isDark ? '#374151' : '#e5e7eb',
                 borderWidth: 1,
+                callbacks: {
+                    title: (tooltipItems) => tooltipTitle(tooltipItems[0]?.label ?? ''),
+                },
             }
         },
         scales: {
@@ -76,14 +80,7 @@ export function BarChartCanvas({ data, dataKey, categoryKey = "name", color = "#
                     },
                     callback: function (val) {
                         const label = this.getLabelForValue(val as number);
-                        // Check if it's a date YYYY-MM-DD
-                        if (typeof label === 'string' && label.match(/^\d{4}-\d{2}-\d{2}$/)) {
-                            const parts = label.split('-');
-                            const [y, m, d] = parts.map(Number);
-                            const date = new Date(y, m - 1, d);
-                            return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                        }
-                        return label;
+                        return typeof label === 'string' ? tickLabel(label) : label;
                     }
                 },
                 border: {
