@@ -9,7 +9,8 @@ import type { WidgetInstance } from '@/types';
 interface WidgetRegistryProps {
     widget: WidgetInstance;
     data?: unknown;
-    date?: string;
+    /** The dashboard's selected local day, 'yyyy-MM-dd'. */
+    date: string;
     onUpdate?: (updates: Partial<WidgetInstance>) => void;
 }
 
@@ -41,7 +42,7 @@ export const WidgetRegistry = ({ widget, data, date, onUpdate }: WidgetRegistryP
             return (
                 <SmartTrendWidgetCanvas
                     widget={widget}
-                    date={date || new Date().toISOString().split('T')[0]}
+                    date={date}
                     onUpdate={onUpdate}
                 />
             );
@@ -94,13 +95,13 @@ export const WidgetRegistry = ({ widget, data, date, onUpdate }: WidgetRegistryP
                 );
             }
 
-            return <SmartTrendWidgetCanvas widget={widget} date={date || new Date().toISOString()} chartType="bar" />;
+            return <SmartTrendWidgetCanvas widget={widget} date={date} chartType="bar" />;
         }
         case 'table':
             return (
                 <SmartTrendWidgetCanvas
                     widget={widget}
-                    date={date || new Date().toISOString().split('T')[0]}
+                    date={date}
                     chartType="table"
                 />
             );
