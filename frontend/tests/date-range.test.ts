@@ -3,7 +3,7 @@
 // them, so every expectation is built in local time and must hold in any
 // TZ; CI runs this file in UTC, Los Angeles and Auckland.
 import { describe, expect, test } from 'vitest';
-import { isSubDayWindow, resolveDateRange } from '@/lib/date-range';
+import { historyStart, isSubDayWindow, resolveDateRange } from '@/lib/date-range';
 import type { DateRange } from '@/types';
 
 // A local wall-clock time.
@@ -104,5 +104,30 @@ describe('resolveDateRange', () => {
     test('a custom range without a start begins 30 local days before the selected date', () => {
         expect(range({ type: 'custom' }, NOON, '2026-01-20'))
             .toEqual({ startDate: '2025-12-21', endDate: '2026-01-20' });
+    });
+});
+
+describe('historyStart', () => {
+    // The expected day is counted on the calendar alone (Date.UTC never
+    // sees a zone), so this holds the helper to the same answer in every TZ.
+    function calendarDaysBefore(day: string, n: number): string {
+        const [y, m, d] = day.split('-').map(Number);
+        return new Date(Date.UTC(y, m - 1, d) - n * 86_400_000).toISOString().slice(0, 10);
+    }
+
+    test('is 365 calendar days before the selected day, around DST changes too', () => {
+        // Days where the old UTC-midnight sum came out one day early:
+        // US fall-back week (Los Angeles), April NZ fall-back (Auckland).
+        expect(historyStart('2015-11-02')).toBe('2014-11-02');
+        expect(historyStart('2015-04-05')).toBe('2014-04-05');
+    });
+
+    test('matches the calendar for every day from 2015 to 2034', () => {
+        const wrong: string[] = [];
+        for (let t = Date.UTC(2015, 0, 1); t < Date.UTC(2035, 0, 1); t += 86_400_000) {
+            const day = new Date(t).toISOString().slice(0, 10);
+            if (historyStart(day) !== calendarDaysBefore(day, 365)) wrong.push(day);
+        }
+        expect(wrong).toEqual([]);
     });
 });

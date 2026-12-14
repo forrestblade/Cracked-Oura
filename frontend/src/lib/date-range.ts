@@ -123,3 +123,11 @@ export function resolveDateRange({ dateRange, date, dataKey, chartType = 'area',
             return { startDate: format(subDays(now, 7), 'yyyy-MM-dd'), endDate: today };
     }
 }
+
+/**
+ * First day of the dashboard's year of history: 365 days before the
+ * selected day ('yyyy-MM-dd'), counted in local days.
+ */
+export function historyStart(date: string): string {
+    return format(subDays(parseISO(date.split('T')[0]), 365), 'yyyy-MM-dd');
+}

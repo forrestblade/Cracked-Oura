@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 
 import { api } from '@/lib/api';
+import { historyStart } from '@/lib/date-range';
 import { useRefreshTick } from './useRefreshTick';
 
 // Contributor scores keyed by name, as Oura reports them.
@@ -86,7 +87,7 @@ export const useOuraData = (date: string) => {
         fetchData();
 
         // Fetch history for heatmaps (last 365 days)
-        const oneYearAgo = new Date(new Date(date).setDate(new Date(date).getDate() - 365)).toISOString().split('T')[0];
+        const oneYearAgo = historyStart(date);
         Promise.all([
             api.getQuery('sleep.score', oneYearAgo, date),
             api.getQuery('activity.score', oneYearAgo, date),
