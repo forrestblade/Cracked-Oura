@@ -251,3 +251,66 @@ def test_sync_now_with_unopenable_lock_file_says_why(rl, monkeypatch):
         ring.ring_sync()
     assert e.value.status_code == 503
     assert str(f) in e.value.detail and spawned == []
+
+
+# --- what the header reads from the status --------------------------------------
+
+def test_status_fields_reach_the_header(rl):
+    status(rl, state="syncing", phase="retry_wait", attempt=2, battery=64,
+           last_seen=ago(minutes=3), last_sync_ok=True,
+           last_sync_time="2026-12-15T06:00:00+00:00", last_frames=41,
+           updated_at=ago(seconds=5))
+    lock(rl)
+    r = ring.ring_status()
+    assert r["indicator"] == "syncing"
+    st = json.loads((rl / "ring_status.json").read_text())
+    for key in ("phase", "attempt", "battery", "last_seen", "last_sync_ok",
+                "last_sync_time", "last_frames", "updated_at"):
+        assert r[key] == st[key], key
+
+
+def test_live_daemon_ingesting_is_still_connected(rl):
+    daemon(rl)
+    status(rl, state="live", phase="ingesting", connected=True,
+           updated_at=ago(seconds=5))
+    r = ring.ring_status()
+    assert r["indicator"] == "ok" and r["live"] is True
+    assert r["syncing"] is False
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs POSIX permissions and a non-root user")
+def test_live_daemon_does_not_need_the_sync_lock(rl):
+    """The daemon never takes the one-shot lock, so a lock file nobody can
+    open is no error while it holds the link."""
+    f = rl / ".sync.flock"
+    f.write_text("")
+    f.chmod(0o400)
+    daemon(rl)
+    status(rl, state="live", phase="live", connected=True,
+           updated_at=ago(seconds=5))
+    r = ring.ring_status()
+    assert r["indicator"] == "ok" and r["last_error"] is None
+
+
+def test_without_the_sync_script_ring_is_unavailable(rl):
+    assert not (rl / "sync_ring.py").exists()
+    assert ring.ring_status()["available"] is False
+    with pytest.raises(HTTPException) as e:
+        ring.ring_sync()
+    assert e.value.status_code == 503
+
+
+@pytest.mark.parametrize("connected, message", [
+    (True, "Ring is live — already syncing automatically."),
+    (False, "Ring is napping — dock it ~5 s to sync now."),
+])
+def test_sync_now_with_the_daemon_running_says_what_it_does(
+        rl, monkeypatch, connected, message):
+    (rl / "sync_ring.py").write_text("")
+    daemon(rl)
+    status(rl, state="live", connected=connected, updated_at=ago(seconds=5))
+    monkeypatch.setattr(ring.subprocess, "Popen",
+                        lambda *a, **k: pytest.fail("spawned a sync"))
+    assert ring.ring_sync() == {"message": message}
