@@ -327,3 +327,52 @@ def test_drained_frames_are_on_disk_before_the_cursor_moves(sr, monkeypatch):
     assert sr.run_ring_session() == 4
     assert on_disk == [2, 4]
     assert sr.read_cursor() == 200
+
+
+# --- the run deadline ----------------------------------------------------------
+
+def test_deadline_reports_why_and_frees_the_lock(sr, monkeypatch, capsys):
+    exits = []
+
+    def fake_exit(code):
+        exits.append(code)
+        raise SystemExit(code)
+
+    monkeypatch.setattr(sr.os, "_exit", fake_exit)
+    monkeypatch.setattr(sr, "_run_over", False)
+    assert sr.take_lock()
+    sr.write_status("syncing", phase="draining", connected=True)
+    with pytest.raises(SystemExit):
+        sr.deadline_hit()
+    assert exits == [sr.DEADLINE_EXIT_CODE]
+    assert sr._held is None and not lock_held(sr.LOCK_FILE)
+    st = sr.read_status()
+    assert st["state"] == "idle" and st["last_sync_ok"] is False
+    assert st["connected"] is False and st["phase"] is None
+    assert st["last_error"] == (
+        "sync stopped at its 30 min deadline (stuck in phase draining);"
+        " the next sync starts afresh")
+    assert "30 min deadline" in capsys.readouterr().out
+
+
+def test_deadline_is_called_off_when_the_run_ends(sr, monkeypatch):
+    import threading
+    session_results(monkeypatch, 3)
+    exits = []
+    monkeypatch.setattr(sr.os, "_exit", exits.append)
+    monkeypatch.setattr(sr, "RUN_DEADLINE_S", 0.05)
+    assert sr.main() == 0
+    threading.Event().wait(0.3)  # time.sleep is stubbed by the fixture
+    assert exits == []
+    assert sr.read_status()["last_sync_ok"] is True
+    assert not any(isinstance(t, threading.Timer) and t.is_alive()
+                   for t in threading.enumerate())
+
+
+def test_deadline_firing_as_the_run_ends_changes_nothing(sr, monkeypatch):
+    session_results(monkeypatch, 3)
+    exits = []
+    monkeypatch.setattr(sr.os, "_exit", exits.append)
+    assert sr.main() == 0
+    sr.deadline_hit()  # the timer thread lost the race with end_run()
+    assert exits == [] and sr.read_status()["last_sync_ok"] is True

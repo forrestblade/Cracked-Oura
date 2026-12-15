@@ -302,9 +302,10 @@ Only one one-shot sync runs at a time. A run holds an OS file lock on
 `ringlink/.sync.flock` (flock on macOS and Linux, `msvcrt.locking` on
 Windows) until it exits; the OS releases it if the run crashes or is
 killed, so a dead run never blocks the next one, and two runs that start
-together cannot both get it. A run that hangs keeps the lock until you end
-it; after 4 minutes without a status update the indicator turns to an
-error that says so ("no heartbeat"). Older versions left a `.sync.lock`
+together cannot both get it. A run that hangs shows as an error after 4
+minutes without a status update ("no heartbeat"), and a run still going
+after 30 minutes stops itself, frees the lock and says so in the
+indicator; the next scheduled sync carries on from the saved cursor. Older versions left a `.sync.lock`
 folder, which can be deleted.
 
 Working notes live in `docs/notes/`: `ringlink-HANDOFF.md` is the

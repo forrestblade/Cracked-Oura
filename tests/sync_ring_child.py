@@ -6,7 +6,8 @@ Every file sync_ring writes goes to <dir>; the Bluetooth session and the
 decode/ingest steps are stubbed. The stub session writes ran-<pid> and
 then holds the run (and so the lock) for <hold seconds>. With a go file,
 the process writes ready-<pid> and waits for the go file before main(),
-so several processes can be released at the same moment.
+so several processes can be released at the same moment. With
+SYNC_CHILD_DEADLINE_S set, the run's deadline is that many seconds.
 """
 from __future__ import annotations
 
@@ -37,6 +38,8 @@ def main() -> int:
     # One try only: a loser must not wait out the winner's hold and then
     # run after it; the test asks who got the lock at the start.
     sync_ring.LOCK_TRIES = 1
+    if os.environ.get("SYNC_CHILD_DEADLINE_S"):
+        sync_ring.RUN_DEADLINE_S = float(os.environ["SYNC_CHILD_DEADLINE_S"])
     for step in ("cmd_decode", "cmd_export", "cmd_ingest"):
         setattr(decode_events, step, lambda *a, **k: None)
 

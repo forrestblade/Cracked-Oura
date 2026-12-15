@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import time
 import traceback
 from datetime import datetime, timezone
@@ -112,7 +113,21 @@ def read_status() -> dict:
         return {}
 
 
+# Status writes from the run and from its deadline watchdog thread go one
+# at a time: they share the .tmp file, and the watchdog's last word must
+# not be overwritten by the run it is stopping.
+_status_lock = threading.Lock()
+# Set (under _status_lock) once main() is done, so a watchdog firing in
+# that last instant leaves the finished run's status alone.
+_run_over = False
+
+
 def write_status(state: str, **fields):
+    with _status_lock:
+        _write_status(state, **fields)
+
+
+def _write_status(state: str, **fields):
     prev = read_status()
     prev.update(fields)
     prev["state"] = state
@@ -254,6 +269,22 @@ def run_ring_session() -> int:
 LOCK_TRIES = 20
 LOCK_WAIT_S = 0.1
 
+# A one-shot run that is still going after this long is stopped, which
+# frees the lock for the next scheduled run. Without it a run that hangs but
+# stays alive (a driver call that never returns) blocks every later sync
+# until someone kills it. 30 min, from the code's own worst cases: a run
+# that never reaches the ring spends about 15 min at most (CONNECT_CYCLES
+# plus the one extra cycle after a dongle reset, each a 2-attempt connect
+# of 15 s scans plus link setup, and up to ~6 min waiting for the
+# RingDongleReset task); a normal run takes a minute or two. That leaves
+# 15 min for draining and ingesting, and a drain cut short loses nothing:
+# the cursor is saved per batch, so the next run carries on from there.
+# 30 min is also two scheduler intervals, so a hung run costs at most two
+# scheduled syncs. The indicator already says "no heartbeat" after
+# HEARTBEAT_STALE_S (4 min) in backend/src/api/ring.py.
+RUN_DEADLINE_S = 30 * 60
+DEADLINE_EXIT_CODE = 124  # what coreutils `timeout` uses
+
 # The descriptor holding this run's lock; the OS drops the lock when the
 # process exits, crash or kill included.
 _held: int | None = None
@@ -282,6 +313,45 @@ def release_lock() -> None:
         release(fd)
 
 
+def deadline_hit() -> None:
+    """Runs on the watchdog thread when the run is past RUN_DEADLINE_S:
+    say so in the status file, give the lock back and end the process.
+    os._exit, not sys.exit: the main thread is stuck, and only it could
+    act on an exception. A stuck driver is left to the OS to close."""
+    with _status_lock:
+        if _run_over:
+            return
+        phase = read_status().get("phase")
+        minutes = RUN_DEADLINE_S / 60
+        msg = (f"sync stopped at its {minutes:g} min deadline"
+               f" (stuck in phase {phase or 'unknown'}); the next sync"
+               " starts afresh")
+        print(f"[sync] {msg}", flush=True)
+        try:
+            _write_status("idle", phase=None, connected=False,
+                          last_sync_ok=False, last_error=msg)
+        finally:
+            try:
+                release_lock()
+            finally:
+                sys.stderr.flush()
+                os._exit(DEADLINE_EXIT_CODE)
+
+
+def start_deadline() -> threading.Timer:
+    timer = threading.Timer(RUN_DEADLINE_S, deadline_hit)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def end_run(watchdog: threading.Timer) -> None:
+    global _run_over
+    watchdog.cancel()
+    with _status_lock:
+        _run_over = True
+
+
 def main():
     # The persistent daemon (ring_daemon.py) owns the dongle while alive —
     # a one-shot sync would fight it over the serial port and the link.
@@ -291,6 +361,9 @@ def main():
     if not take_lock():
         return 0
     clear_skip()  # a skip reported before this run is no longer news
+    global _run_over
+    _run_over = False
+    watchdog = start_deadline()
 
     try:
         import decode_events
@@ -354,6 +427,7 @@ def main():
                      last_error=f"{type(e).__name__}: {e}")
         return 1
     finally:
+        end_run(watchdog)
         try:
             release_lock()
         except OSError:
