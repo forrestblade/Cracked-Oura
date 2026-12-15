@@ -98,12 +98,32 @@ def test_running_sync_without_heartbeat_is_wedged(rl):
     assert "no heartbeat" in r["last_error"]
 
 
-def test_syncing_state_without_lock_is_not_syncing(rl):
-    """A sync killed hard leaves state=syncing behind but no lock."""
-    status(rl, state="syncing", updated_at=ago(seconds=5),
+def test_syncing_state_without_lock_is_a_killed_run(rl):
+    """A sync killed hard leaves state=syncing behind but no lock: not
+    syncing, and an error that says the run never finished, even when the
+    run before it was fine."""
+    status(rl, state="syncing", phase="draining", updated_at=ago(seconds=5),
            last_sync_ok=True, last_sync_time=ago(minutes=3))
     r = ring.ring_status()
-    assert r["syncing"] is False and r["indicator"] == "ok"
+    assert r["syncing"] is False and r["indicator"] == "error"
+    assert r["last_error"] == (
+        "the last sync stopped without finishing (killed or crashed)"
+        " in phase draining")
+
+
+def test_run_that_finishes_during_the_lock_look_is_not_killed(rl, monkeypatch):
+    """The run writes idle before it lets go of the lock; a status read just
+    before that and a lock look just after must not call it killed."""
+    status(rl, state="syncing", phase="ingesting", updated_at=ago(seconds=1))
+
+    def finished_meanwhile(path):
+        status(rl, state="idle", last_sync_ok=True, last_sync_time=ago(seconds=0),
+               updated_at=ago(seconds=0))
+        return False
+
+    monkeypatch.setattr(ring, "lock_held", finished_meanwhile)
+    r = ring.ring_status()
+    assert r["indicator"] == "ok" and r["last_error"] is None
 
 
 def test_live_daemon_connected_is_ok(rl):

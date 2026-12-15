@@ -85,6 +85,13 @@ def ring_status():
     """Current ring link state for the UI indicator."""
     st = _read_status()
     lock_active = lock_held(LOCK_FILE)
+    if st.get("state") == "syncing" and not lock_active:
+        # A run writes its last status before it lets go of the lock, so
+        # read again: one that just finished now says idle.
+        st = _read_status()
+    # state=syncing with nobody holding the lock: the run died before it
+    # could write its result (killed, or a crash the run could not catch).
+    killed = st.get("state") == "syncing" and not lock_active
 
     heartbeat_fresh = False
     if st.get("updated_at"):
@@ -127,7 +134,7 @@ def ring_status():
         except ValueError:
             pass
 
-    if wedged:
+    if wedged or killed:
         indicator = "error"
     elif live_connected:
         indicator = "ok"  # persistent link up, data flowing
@@ -156,8 +163,11 @@ def ring_status():
         "last_sync_time": last_sync,
         "last_frames": st.get("last_frames"),
         "last_error": (
-            "sync process wedged or killed (no heartbeat)"
+            "sync process wedged (no heartbeat)"
             if wedged
+            else "the last sync stopped without finishing (killed or "
+            f"crashed) in phase {st.get('phase') or 'unknown'}"
+            if killed
             else st.get("last_error")
         ),
         "updated_at": st.get("updated_at"),
