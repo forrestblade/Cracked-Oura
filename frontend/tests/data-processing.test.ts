@@ -342,6 +342,26 @@ describe('normalizeTimeSeriesData: intraday samples', () => {
         expect(new Date(out.data[1].date).getTime() - start.getTime()).toBe(5 * MIN);
     });
 
+    test('on a wider grid each slot shows the sample nearest its time', () => {
+        // Samples every 5 minutes whose value is their minute; 30 days of
+        // range give a 30-minute grid. Each slot used to take the first
+        // sample within half a slot, 15 minutes early: 00:30 showed 15.
+        const items = Array.from({ length: 13 }, (_, i) => ({
+            timestamp: `2024-01-01T${String(Math.floor(i / 12)).padStart(2, '0')}:${String((i % 12) * 5).padStart(2, '0')}:00`,
+            bpm: i * 5,
+        }));
+        const out = normalizeTimeSeriesData([{ date: '2024-01-01', hr: items }], 'hr', null, '2024-01-01', '2024-01-30');
+        expect(new Date(out.data[1].date).getTime() - new Date(out.data[0].date).getTime()).toBe(30 * MIN);
+        expect(out.data.slice(0, 4).map(p => p.hr)).toEqual([0, 30, 60, null]);
+    });
+
+    test('a sample exactly between two slots is drawn once, in the earlier slot', () => {
+        const items = [{ timestamp: '2024-01-01T10:02:30', bpm: 60 }];
+        const out = normalizeTimeSeriesData([{ date: '2024-01-01', hr: items }], 'hr', null,
+            '2024-01-01T10:00:00', '2024-01-01T10:10:00');
+        expect(out.data.map(p => p.hr)).toEqual([60, null, null]);
+    });
+
     test('flat rows whose value is a sample object are read like nested samples', () => {
         const data: DatedRow[] = [
             { date: '2024-01-01T10:00:00', hr: { bpm: 60 } },

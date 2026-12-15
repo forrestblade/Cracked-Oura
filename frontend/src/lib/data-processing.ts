@@ -327,22 +327,29 @@ export function normalizeTimeSeriesData(
 
             let itemIndex = 0;
 
-            // 2. Iterate from start to end in 5-minute steps
+            // 2. Iterate from start to end, one slot per INTERVAL. Slot t
+            // owns the samples in (t - INTERVAL/2, t + INTERVAL/2] and shows
+            // the one nearest t.
             for (let t = startTimeMs; t <= endTimeMs; t += INTERVAL) {
-                // Find if there is a data point close to this time (within +/- 2.5 mins)
                 let foundItem = null;
 
-                // Advance itemIndex to current time window
-                while (itemIndex < itemsWithTime.length && itemsWithTime[itemIndex].time < t - INTERVAL / 2) {
+                // Skip samples that belong to earlier slots
+                while (itemIndex < itemsWithTime.length && itemsWithTime[itemIndex].time <= t - INTERVAL / 2) {
                     itemIndex++;
                 }
 
-                // Check if current item matches
-                if (itemIndex < itemsWithTime.length) {
-                    const itemTime = itemsWithTime[itemIndex].time;
-                    if (Math.abs(itemTime - t) <= INTERVAL / 2) {
-                        foundItem = itemsWithTime[itemIndex];
-                    }
+                // The first sample left can be almost half a slot early (on a
+                // 30-minute grid, 15 minutes); move on to the nearest one.
+                let nearest = itemIndex;
+                while (
+                    nearest + 1 < itemsWithTime.length &&
+                    Math.abs(itemsWithTime[nearest + 1].time - t) < Math.abs(itemsWithTime[nearest].time - t)
+                ) {
+                    nearest++;
+                }
+
+                if (nearest < itemsWithTime.length && Math.abs(itemsWithTime[nearest].time - t) <= INTERVAL / 2) {
+                    foundItem = itemsWithTime[nearest];
                 }
 
                 if (foundItem) {
