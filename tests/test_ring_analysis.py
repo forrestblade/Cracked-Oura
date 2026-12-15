@@ -79,7 +79,7 @@ def test_rmssd_lands_in_its_5_minute_bucket():
     sess = {"start_ms": START, "end_ms": START + 15 * 60_000, "periods": []}
     vitals = ra.session_vitals(sess, [ibi_record(START + 7 * 60_000, IBIS)])
 
-    assert vitals["hrv_items"] == [None, 23.2, None, None]
+    assert vitals["hrv_items"] == [None, 23.2, None]
 
 
 # --- staging -------------------------------------------------------------------
@@ -175,10 +175,10 @@ def test_lowest_heart_rate_and_how_long_before_waking():
     vitals = ra.session_vitals(sess, [ibi_record(START + 7 * 60_000, IBIS),
                                       ibi_record(START + 12 * 60_000, slow)])
 
-    assert vitals["hr_items"] == [None, 74.2, 60.0, None]
+    assert vitals["hr_items"] == [None, 74.2, 60.0]
     assert vitals["lowest_heart_rate"] == 60
     assert vitals["average_heart_rate"] == round((74.2 + 60.0) / 2, 1)
-    assert vitals["lowest_hr_min_from_end"] == 5  # one bucket before the last
+    assert vitals["lowest_hr_min_from_end"] == 0  # in the last bucket
 
 
 def test_ring_hrv_pairs_are_spaced_five_minutes_back_from_the_frame():
@@ -188,8 +188,8 @@ def test_ring_hrv_pairs_are_spaced_five_minutes_back_from_the_frame():
                                       {"hr_bpm": 52, "rmssd_ms": 30}]}}
     vitals = ra.session_vitals(sess, [ring])
 
-    assert vitals["hrv_items"] == [41.0, 30.0, None, None]
-    assert vitals["hr_items"] == [58.0, 52.0, None, None]
+    assert vitals["hrv_items"] == [41.0, 30.0, None]
+    assert vitals["hr_items"] == [58.0, 52.0, None]
 
 
 def test_skin_temperatures_outside_30_to_42_c_are_ignored():
@@ -270,6 +270,22 @@ def test_every_sleep_period_frame_of_a_night_is_staged():
     assert s["time_in_bed"] == 60 * 30
     assert s["bedtime_end"] == datetime.fromtimestamp(
         (START + 60 * EPOCH_MS) / 1000)
+
+
+@pytest.mark.parametrize("frames", [59, 60, 61])
+def test_five_minute_vitals_line_up_with_the_five_minute_stages(frames):
+    """A night of N epochs has ceil(N / 10) five-minute buckets, for the
+    stages and for heart rate and HRV alike: no empty bucket after the
+    end."""
+    periods = [period(i, 60, 1.0, 0, 1) for i in range(frames)]
+    (sess,) = ra.detect_sessions(periods)
+    staging = ra.stage_session(sess)
+    vitals = ra.session_vitals(sess, [ibi_record(START + 1000, IBIS)])
+    s = ra.summarize_session(sess, staging, vitals, {})
+
+    assert len(s["stages_5min"]) == -(-frames // 10)
+    assert len(vitals["hr_items"]) == len(s["stages_5min"])
+    assert len(vitals["hrv_items"]) == len(s["stages_5min"])
 
 
 def test_detect_sessions_sorts_frames_first():

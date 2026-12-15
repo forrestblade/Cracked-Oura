@@ -29,6 +29,7 @@ GPL-3.0 (derives from open_ring-vendored decoders; see openring/NOTICE.md).
 from __future__ import annotations
 
 import json
+import math
 import statistics as st
 from collections import Counter
 from datetime import datetime, timedelta
@@ -201,13 +202,16 @@ def stage_session(sess: dict) -> dict:
 
 def session_vitals(sess: dict, records: list[dict]) -> dict:
     start, end = sess["start_ms"], sess["end_ms"]
-    n_buckets = max(1, int((end - start) / 300_000) + 1)
+    # The night is [start, end): ceil(minutes / 5) buckets, as many as the
+    # 5-minute stages. floor + 1 added an empty bucket after the end
+    # whenever the night was a whole number of 5-minute buckets.
+    n_buckets = max(1, math.ceil((end - start) / 300_000))
     hr_b: list[list] = [[] for _ in range(n_buckets)]
     rm_b: list[list] = [[] for _ in range(n_buckets)]
 
     for r in records:
         u = r.get("utc_ms")
-        if u is None or not (start <= u <= end):
+        if u is None or not (start <= u < end):
             continue
         if r["type"] == 0x60:                       # IBI stream -> HR + RMSSD
             ibis = [v for v in r["data"]["ibi_ms"] if 300 <= v <= 1800]
