@@ -155,10 +155,16 @@ def detect_sessions(records: list[dict]) -> list[dict]:
     return out
 
 
+def _n_epochs(sess: dict) -> int:
+    """30 s epochs in a session, rounded: a night is rarely a whole number
+    of 30 s (ring times are clamped, 0x76 windows widen it)."""
+    return max(1, int(round((sess["end_ms"] - sess["start_ms"]) / 1000 / EPOCH_S)))
+
+
 def stage_session(sess: dict) -> dict:
     """30 s grid from bedtime start->end; stage each epoch; gaps = awake."""
-    start, end = sess["start_ms"], sess["end_ms"]
-    n_epochs = max(1, int(round((end - start) / 1000 / EPOCH_S)))
+    start = sess["start_ms"]
+    n_epochs = _n_epochs(sess)
     grid: list[dict | None] = [None] * n_epochs
     for r in sess["periods"]:
         i = int((r["utc_ms"] - start) / 1000 / EPOCH_S)
@@ -202,10 +208,10 @@ def stage_session(sess: dict) -> dict:
 
 def session_vitals(sess: dict, records: list[dict]) -> dict:
     start, end = sess["start_ms"], sess["end_ms"]
-    # The night is [start, end): ceil(minutes / 5) buckets, as many as the
-    # 5-minute stages. floor + 1 added an empty bucket after the end
-    # whenever the night was a whole number of 5-minute buckets.
-    n_buckets = max(1, math.ceil((end - start) / 300_000))
+    # One bucket per 10 staged epochs, exactly as many as the 5-minute
+    # stages. Counting from the milliseconds added a sliver bucket after
+    # the last stage when the night was not a whole number of 30 s.
+    n_buckets = math.ceil(_n_epochs(sess) / 10)
     hr_b: list[list] = [[] for _ in range(n_buckets)]
     rm_b: list[list] = [[] for _ in range(n_buckets)]
 
@@ -216,6 +222,8 @@ def session_vitals(sess: dict, records: list[dict]) -> dict:
         if r["type"] == 0x60:                       # IBI stream -> HR + RMSSD
             ibis = [v for v in r["data"]["ibi_ms"] if 300 <= v <= 1800]
             b = int((u - start) / 300_000)
+            if b >= n_buckets:                      # after the last epoch
+                continue
             if len(ibis) >= 2:
                 diffs = [b1 - b0 for b0, b1 in zip(ibis, ibis[1:])
                          if abs(b1 - b0) < 200]

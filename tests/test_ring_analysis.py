@@ -288,6 +288,45 @@ def test_five_minute_vitals_line_up_with_the_five_minute_stages(frames):
     assert len(vitals["hrv_items"]) == len(s["stages_5min"])
 
 
+def late_night(kind):
+    """60 frames (30 min) whose session is not a whole number of 30 s."""
+    periods = [period(i, 60, 1.0, 0, 1) for i in range(60)]
+    if kind == "late_frame":     # last frame stamped 1 s late
+        periods[-1]["utc_ms"] += 1000
+        return periods
+    last = periods[-1]["utc_ms"]
+    rt, utc = 100_000, last + 30_000
+    bed = {"type": 0x76, "utc_ms": utc, "ring_time": rt,   # bed ends 14 s later
+           "data": {"start_ring_time": rt - (utc - START) // 100,
+                    "end_ring_time": rt - (utc - (last + 30_000 + 14_000)) // 100}}
+    return periods + [bed]
+
+
+@pytest.mark.parametrize("kind", ["late_frame", "bedtime_window"])
+def test_a_night_not_a_whole_number_of_epochs_gets_no_extra_bucket(kind):
+    """Ring times are clamped to receive time and 0x76 windows widen a
+    session, so a night can end a few seconds past its last epoch. The
+    HR/HRV buckets follow the staged epochs, not the raw milliseconds: a
+    sliver bucket after the last stage would hold the night's last IBI
+    alone and pull lowest_hr_min_from_end to 0."""
+    (sess,) = ra.detect_sessions(late_night(kind))
+    assert (sess["end_ms"] - START) % EPOCH_MS != 0
+    staging = ra.stage_session(sess)
+    slow = [1000] * 6                                   # 60 bpm
+    vitals = ra.session_vitals(sess, [
+        ibi_record(START + 27 * 60_000, IBIS),          # last 5 min, 74.2
+        ibi_record(START + 12 * 60_000, slow),          # third bucket
+        ibi_record(sess["end_ms"] - 500, slow),         # past the last epoch
+    ])
+    s = ra.summarize_session(sess, staging, vitals, {})
+
+    assert len(staging["stages_30s"]) == 60
+    assert len(s["stages_5min"]) == 6
+    assert len(vitals["hr_items"]) == len(vitals["hrv_items"]) == 6
+    assert vitals["hr_items"][2] == 60.0 and vitals["hr_items"][5] == 74.2
+    assert vitals["lowest_hr_min_from_end"] == 15
+
+
 def test_detect_sessions_sorts_frames_first():
     long_a = [period(i, 60, 1.0, 0, 1) for i in range(0, 60)]
     long_b = [period(i, 60, 1.0, 0, 1) for i in range(400, 460)]
