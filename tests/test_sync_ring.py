@@ -3,6 +3,7 @@ success and failure. The BLE session is replaced by a stub, so no ring,
 dongle or key is needed."""
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
@@ -441,3 +442,260 @@ def test_unopenable_lock_file_fails_the_run_with_a_reason(sr, monkeypatch, capsy
     assert skip["reason"] == "lock_error"
     assert str(sr.LOCK_FILE) in skip["detail"]
     assert "Permission denied" in skip["detail"]
+
+
+# --- run_ring_session(): what one BLE session does, in order -----------------
+
+class SessionRing:
+    """Records the calls a session makes. `drains` holds, per drain_events
+    call, the batches it yields: (cursor after the batch, [raw frames])."""
+
+    def __init__(self, drains, level=63):
+        self.calls = []
+        self.drains = list(drains)
+        self.level = level
+        self.status_at_batch = []
+
+    def __call__(self, port):
+        return self
+
+    def open(self):
+        self.calls.append("open")
+
+    def connect(self, **kw):
+        self.calls.append("connect")
+
+    def authenticate(self, key):
+        self.calls.append(("authenticate", key))
+
+    def engage_data_plane(self):
+        self.calls.append("engage_data_plane")
+
+    def battery(self):
+        self.calls.append("battery")
+        return (self.level,)
+
+    def data_flush(self):
+        self.calls.append("data_flush")
+
+    def sync_time(self):
+        self.calls.append("sync_time")
+
+    def close(self):
+        self.calls.append("close")
+
+    def drain_events(self, start_ds, on_batch=None):
+        self.calls.append(("drain", start_ds))
+        for cursor, frames in self.drains.pop(0):
+            for raw in frames:
+                yield raw[0], b"", raw
+            on_batch(cursor)
+            self.status_at_batch.append(sync_ring.read_status())
+
+
+def use_ring(monkeypatch, ring):
+    import types
+    fake = types.SimpleNamespace(OuraRing=ring, pick_port=lambda p: None,
+                                 load_key=lambda: b"key")
+    monkeypatch.setitem(sys.modules, "oura_ring", fake)
+    return ring
+
+
+def test_session_talks_to_the_ring_in_the_phones_order(sr, monkeypatch):
+    sr.write_cursor(100_000)
+    ring = use_ring(monkeypatch, SessionRing([[(120_000, [b"\x50\x01"])]]))
+    assert sr.run_ring_session() == 1
+    # Authenticated before anything else, battery before the flush, the
+    # drain from an hour (36_000 ds) behind the saved cursor, time-sync
+    # last, and the driver closed.
+    assert ring.calls == [
+        "open", "connect", ("authenticate", b"key"), "engage_data_plane",
+        "battery", "data_flush", ("drain", 100_000 - 36_000), "sync_time",
+        "close"]
+
+
+def test_session_overlap_never_starts_before_zero(sr, monkeypatch):
+    sr.write_cursor(1_000)
+    ring = use_ring(monkeypatch, SessionRing([[(2_000, [b"\x50\x01"])]]))
+    sr.run_ring_session()
+    assert ("drain", 0) in ring.calls
+
+
+def test_session_closes_the_driver_when_the_ring_fails(sr, monkeypatch):
+    ring = SessionRing([])
+
+    def refuse(key):
+        raise RuntimeError("auth rejected")
+
+    ring.authenticate = refuse
+    use_ring(monkeypatch, ring)
+    with pytest.raises(RuntimeError):
+        sr.run_ring_session()
+    assert ring.calls[-1] == "close"
+
+
+def test_empty_incremental_drain_falls_back_to_a_full_drain(sr, monkeypatch):
+    """A ring reboot can leave the saved cursor past ring time: the drain
+    from it is empty, so the run drains everything once."""
+    sr.write_cursor(500_000)
+    ring = use_ring(monkeypatch, SessionRing(
+        [[], [(700, [b"\x50\x01", b"\x50\x02"])]]))
+    assert sr.run_ring_session() == 2
+    assert [c for c in ring.calls if c[0] == "drain"] == [
+        ("drain", 500_000 - 36_000), ("drain", 0)]
+    assert sr.read_cursor() == 700
+
+
+def test_full_drain_fallback_resets_the_cursor_even_if_it_finds_nothing(
+        sr, monkeypatch):
+    sr.write_cursor(500_000)
+    use_ring(monkeypatch, SessionRing([[], []]))
+    assert sr.run_ring_session() == 0
+    assert sr.read_cursor() == 0
+
+
+def test_an_empty_drain_from_zero_is_not_repeated(sr, monkeypatch):
+    ring = use_ring(monkeypatch, SessionRing([[]]))
+    assert sr.run_ring_session() == 0
+    assert [c for c in ring.calls if c[0] == "drain"] == [("drain", 0)]
+
+
+def test_session_appends_the_battery_level_and_reports_it(sr, monkeypatch):
+    sr.BATTERY_LOG.write_text('{"ts": 1, "level": 90}\n')
+    use_ring(monkeypatch, SessionRing([[]], level=63))
+    sr.run_ring_session()
+    lines = [json.loads(x) for x in sr.BATTERY_LOG.read_text().splitlines()]
+    assert [x["level"] for x in lines] == [90, 63]
+    assert sr.read_status()["battery"] == 63
+
+
+def test_each_batch_refreshes_the_status_heartbeat(sr, monkeypatch):
+    ring = use_ring(monkeypatch, SessionRing(
+        [[(100, [b"\x50\x01"]), (200, [b"\x50\x02"])]]))
+    sr.run_ring_session()
+    assert [(s["phase"], s["cursor"]) for s in ring.status_at_batch] == [
+        ("draining", 100), ("draining", 200)]
+
+
+def test_drained_frames_are_saved_with_tag_and_raw_bytes(sr, monkeypatch):
+    use_ring(monkeypatch, SessionRing([[(100, [b"\x6a\x03\xff", b"\x50\x00"])]]))
+    sr.run_ring_session()
+    lines = [json.loads(x) for x in sr.EVENTS_FILE.read_text().splitlines()]
+    assert [(x["tag"], x["raw"]) for x in lines] == [(0x6A, "6a03ff"),
+                                                     (0x50, "5000")]
+
+
+# --- main(): what the status file says along the way ---------------------------
+
+def record_statuses(sr, monkeypatch):
+    seen = []
+    real = sr.write_status
+
+    def write_status(state, **fields):
+        seen.append((state, fields))
+        real(state, **fields)
+
+    monkeypatch.setattr(sr, "write_status", write_status)
+    return seen
+
+
+def test_status_names_each_attempt_and_the_retry(sr, monkeypatch):
+    seen = record_statuses(sr, monkeypatch)
+    session_results(monkeypatch, OSError("link dropped"), 9)
+    assert sr.main() == 0
+    assert [(s, f.get("phase"), f.get("attempt")) for s, f in seen] == [
+        ("syncing", "connecting", 1), ("syncing", "retry_wait", 1),
+        ("syncing", "connecting", 2), ("syncing", "ingesting", None),
+        ("idle", None, None)]
+    assert seen[1][1]["last_error"] == "OSError: link dropped"
+    assert seen[3][1]["frames_drained"] == 9
+
+
+def test_status_shows_the_dongle_reset(sr, monkeypatch):
+    seen = record_statuses(sr, monkeypatch)
+    monkeypatch.setattr(sr, "reset_dongle_usb", lambda: True)
+    session_results(monkeypatch, RuntimeError("H5_TRANSPORT"), 5)
+    assert sr.main() == 0
+    assert ("syncing", {"phase": "dongle_reset", "attempt": 1,
+                        "last_error": "RuntimeError: H5_TRANSPORT"}) in seen
+
+
+def test_dongle_is_reset_once_per_run(sr, monkeypatch):
+    resets = []
+    monkeypatch.setattr(sr, "reset_dongle_usb", lambda: resets.append(1) or True)
+    monkeypatch.setattr(sr, "CONNECT_CYCLES", 1)
+    calls = session_results(monkeypatch, RuntimeError("H5_TRANSPORT"),
+                            RuntimeError("H5_TRANSPORT"), 5)
+    assert sr.main() == 1
+    assert resets == [1] and len(calls) == 2
+    assert sr.read_status()["last_error"] == "RuntimeError: H5_TRANSPORT"
+
+
+def test_pipeline_decodes_to_its_file_and_exports_warm_temperatures(
+        sr, monkeypatch):
+    session_results(monkeypatch, 1)
+    args = []
+    monkeypatch.setattr(decode_events, "cmd_decode",
+                        lambda *a, **k: args.append(("decode", a, k)))
+    monkeypatch.setattr(decode_events, "cmd_export",
+                        lambda *a, **k: args.append(("export", a, k)))
+    assert sr.main() == 0
+    assert args == [
+        ("decode", (sr.EVENTS_FILE, decode_events.DECODED_FILE), {}),
+        ("export", (sr.EVENTS_FILE,), {"min_temp_c": 20.0})]
+
+
+def test_lock_left_by_a_dead_daemon_does_not_skip_the_run(sr, monkeypatch):
+    calls = session_results(monkeypatch, 1)
+    (sr.HERE / ".daemon.lock").write_text("999999999\n")
+    assert sr.main() == 0
+    assert calls == [1]
+
+
+# --- reset_dongle_usb() on Windows ---------------------------------------------
+
+def windows_reset(sr, monkeypatch, returncode, consumed_at=None):
+    """reset_dongle_usb() as on Windows: schtasks answers `returncode`, and
+    the RingDongleReset task takes the flag file away at poll `consumed_at`
+    (never, if None). Returns the function's result and the sleeps."""
+    import subprocess
+    import types
+    monkeypatch.setattr(sr.sys, "platform", "win32")
+    runs = []
+
+    def run(cmd, **kw):
+        runs.append(cmd)
+        return types.SimpleNamespace(returncode=returncode)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    flag = sr.HERE / "dongle_reset.request"
+    flags_seen = []
+    sleeps = []
+
+    def sleep(s):
+        flags_seen.append(flag.exists())
+        sleeps.append(s)
+        if consumed_at is not None and len(sleeps) == consumed_at:
+            flag.unlink()
+
+    monkeypatch.setattr(sr.time, "sleep", sleep)
+    ok = sr.reset_dongle_usb()
+    assert runs == [["schtasks", "/Run", "/TN", "RingDongleReset"]]
+    assert flags_seen[0] is True  # the flag is there for the task to find
+    return ok, sleeps
+
+
+def test_windows_reset_through_schtasks(sr, monkeypatch):
+    assert windows_reset(sr, monkeypatch, 0) == (True, [12])
+
+
+def test_windows_reset_waits_for_the_task_to_take_the_flag(sr, monkeypatch):
+    ok, sleeps = windows_reset(sr, monkeypatch, 1, consumed_at=10)
+    assert ok is True
+    assert sleeps == [15] * 10 + [15]
+
+
+def test_windows_reset_gives_up_after_six_minutes(sr, monkeypatch):
+    ok, sleeps = windows_reset(sr, monkeypatch, 1)
+    assert ok is False
+    assert sleeps == [15] * 24
