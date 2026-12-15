@@ -519,7 +519,22 @@ def backend_python() -> Path | None:
     return venv_python(BACKEND_VENV, BACKEND_PYTHON_ENV, fallback=False)
 
 
-def cmd_ingest():
+# How long the ingest child may run before it is killed. A normal ingest
+# of a few days of frames takes seconds; 10 min means it is stuck (a
+# locked database, a hung import), and a stuck child would otherwise hold
+# up the daemon's loop for good, or outlive a one-shot sync that its run
+# deadline ended (os._exit does not take children with it). sync_ring
+# passes a shorter limit when less of its run deadline is left.
+INGEST_TIMEOUT_S = 10 * 60
+
+
+def cmd_ingest(timeout: float | None = None):
+    """Import the export zip into the Cracked-Oura DB in the backend's
+    interpreter. The child is killed after `timeout` seconds
+    (INGEST_TIMEOUT_S when None) and the run exits saying so; SQLite rolls
+    back whatever the killed child had not committed."""
+    if timeout is None:
+        timeout = INGEST_TIMEOUT_S
     venv_py = backend_python()
     if venv_py is None:
         sub = ("Scripts", "python.exe") if sys.platform == "win32" else ("bin", "python")
@@ -532,7 +547,17 @@ def cmd_ingest():
     if not EXPORT_ZIP.exists():
         sys.exit(f"run `export` first — {EXPORT_ZIP} missing")
     code = INGEST_SNIPPET.format(cracked=CRACKED, zip=EXPORT_ZIP)
-    r = subprocess.run([str(venv_py), "-c", code], capture_output=True, text=True)
+    try:
+        r = subprocess.run([str(venv_py), "-c", code], capture_output=True,
+                           text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        # run() has killed and reaped the child; pass on what it printed.
+        for out, stream in ((e.stdout, sys.stdout), (e.stderr, sys.stderr)):
+            if out:
+                stream.write(out if isinstance(out, str)
+                             else out.decode(errors="replace"))
+        sys.exit(f"ingest stopped after {timeout:g} s without finishing; "
+                 "the next run ingests again")
     sys.stdout.write(r.stdout)
     sys.stderr.write(r.stderr)
     if r.returncode != 0:

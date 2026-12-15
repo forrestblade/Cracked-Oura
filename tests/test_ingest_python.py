@@ -5,6 +5,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -101,3 +102,50 @@ def test_dongle_reset_returns_at_once_off_windows(monkeypatch, tmp_path):
     assert sync_ring.reset_dongle_usb() is False
     assert slept == []
     assert not (tmp_path / "dongle_reset.request").exists()
+
+
+def test_stuck_ingest_child_is_killed_at_the_timeout(no_override, monkeypatch,
+                                                     tmp_path, capsys):
+    """Real subprocess that hangs: cmd_ingest gives up after INGEST_TIMEOUT_S,
+    the child is gone afterwards and the exit message says what happened."""
+    monkeypatch.setenv("CRACKED_OURA_PYTHON", sys.executable)
+    zip_path = tmp_path / "export.zip"
+    zip_path.write_bytes(b"")
+    monkeypatch.setattr(de, "EXPORT_ZIP", zip_path)
+    monkeypatch.setattr(de, "INGEST_SNIPPET", (
+        "import os, sys, time\n"
+        "print('child pid', os.getpid(), flush=True)\n"
+        "time.sleep(8)\n"
+        "print('child finished', flush=True)\n"))
+    monkeypatch.setattr(de, "INGEST_TIMEOUT_S", 1)
+    t0 = time.monotonic()
+    with pytest.raises(SystemExit) as e:
+        de.cmd_ingest()
+    assert time.monotonic() - t0 < 6
+    assert str(e.value) == ("ingest stopped after 1 s without finishing; "
+                            "the next run ingests again")
+    out = capsys.readouterr().out
+    assert "child finished" not in out
+    if sys.platform != "win32":
+        # What the child printed before it was killed is passed on.
+        pid = int(out.split("child pid", 1)[1].split()[0])
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+
+
+def test_ingest_timeout_argument_overrides_the_default(no_override, monkeypatch,
+                                                       tmp_path):
+    monkeypatch.setenv("CRACKED_OURA_PYTHON", sys.executable)
+    zip_path = tmp_path / "export.zip"
+    zip_path.write_bytes(b"")
+    monkeypatch.setattr(de, "EXPORT_ZIP", zip_path)
+    seen = []
+
+    def fake_run(*a, **k):
+        seen.append(k.get("timeout"))
+        return subprocess.CompletedProcess(a[0], 0, "", "")
+
+    monkeypatch.setattr(de.subprocess, "run", fake_run)
+    de.cmd_ingest()
+    de.cmd_ingest(timeout=42.5)
+    assert seen == [de.INGEST_TIMEOUT_S, 42.5]
