@@ -269,3 +269,62 @@ def test_baselines_use_only_the_days_before_inside_the_window():
     assert sorted(ra._trailing(b, "2026-01-15", "rhr")) == [1, 10, 14]
     assert sorted(ra._trailing(b, "2026-01-15", "rhr", days=3)) == [14]
 
+
+# --- scores, activity and the nightly baselines ---------------------------------
+
+PROFILE = {"age": 30, "weight_kg": 80.0, "height_cm": 178, "sex": "male",
+           "sleep_need_h": 8.0, "active_cal_target": 500}
+
+
+def ideal_night(bed_hour, bed_minute):
+    tib, total = 9.5 * 3600, 9.25 * 3600
+    return {"bedtime_start": datetime(2026, 1, 1, bed_hour, bed_minute),
+            "time_in_bed": tib, "total_sleep_duration": total,
+            "awake_time": tib - total, "restless_periods": 1, "efficiency": 97,
+            "rem_sleep_duration": 0.24 * total, "deep_sleep_duration": 0.21 * total,
+            "latency": 600}
+
+
+def test_sleep_score_of_an_ideal_night_is_100_and_timing_counts():
+    score, c = ra.sleep_score(ideal_night(22, 15), PROFILE, {})  # midpoint 03:00
+    assert c == dict.fromkeys(c, 100) and score == 100
+
+    late, c_late = ra.sleep_score(ideal_night(4, 15), PROFILE, {})  # midpoint 09:00
+    assert c_late["timing"] == 50
+    assert late == round((100 * 80 + 50 * 20) / 100)
+
+
+def test_readiness_temperature_deviation_from_the_trailing_baseline():
+    s = {"lowest_heart_rate": None, "average_hrv": None, "temp_c": 36.6,
+         "lowest_hr_min_from_end": 0, "total_sleep_duration": 8 * 3600}
+    base = {"2026-01-01": {"temp_c": 36.0}, "2026-01-02": {"temp_c": 36.2}}
+    _, c, dev = ra.readiness_score(s, PROFILE, base, "2026-01-03")
+
+    assert dev == 0.5
+    assert c["body_temperature"] == 80
+
+
+def test_activity_from_met_minutes():
+    end = datetime(2026, 1, 1, 10, 0)
+    rec = {"type": 0x50, "utc_ms": int(end.timestamp() * 1000), "ring_time": None,
+           "data": {"trailing_hex": bytes([20, 50, 10]).hex()}}  # MET 2.0, 5.0, 1.0
+    (day,) = ra.analyze_activity([rec], PROFILE).values()
+
+    assert day["day"] == "2026-01-01"
+    assert day["met_items"][598:601] == [2.0, 5.0, 1.0]  # ending at 10:00
+    assert day["active_calories"] == int((2.0 + 5.0) * 3.5 * 80 / 200)
+    assert (day["low_activity_time"], day["medium_activity_time"], day["resting_time"]) == (60, 60, 60)
+    assert day["non_wear_time"] == (1440 - 3) * 60
+
+
+def test_analyze_scores_long_nights_only_and_saves_baselines(ring_analysis_tmp):
+    nap = [period(i, 60, 1.0, 0, 1) for i in range(0, 60)]              # 30 min
+    night = [period(i, 60, 1.0, 0, 1) for i in range(1000, 1000 + 420)]  # 3.5 h
+    out = ra.analyze(nap + night)
+
+    assert [s["type"] for s in out["sessions"]] == ["sleep", "long_sleep"]
+    (scored,) = out["daily_sleep"]
+    assert scored["day"] == out["sessions"][1]["day"]
+    saved = ra.load_baselines()
+    assert list(saved) == [scored["day"]]
+    assert saved[scored["day"]]["sleep_score"] == scored["score"]
