@@ -1,5 +1,4 @@
 import pandas as pd
-import uuid
 import logging
 from datetime import datetime
 from backend.src.models import Sleep, SleepSession
@@ -33,17 +32,8 @@ class SleepProcessor(IngestionBase):
 
             breathing_index = self._parse_int(row.get("breathing_disturbance_index"))
 
-            # Robust ID generation
-            id_val = row.get("id")
-            if (
-                pd.isna(id_val)
-                or str(id_val).lower() == "nan"
-                or str(id_val).strip() == ""
-            ):
-                id_val = str(uuid.uuid4())
-
             rec = Sleep(
-                id=str(id_val),
+                id=self._row_id(row),
                 day=day_val,
                 score=self._parse_int(row.get("score")),
                 # timestamp field removed from model, ignoring here if present

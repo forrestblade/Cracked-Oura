@@ -430,6 +430,21 @@ def test_blank_readiness_ids_do_not_abort_the_import(session, tmp_path):
     assert [a.score for a in rows(session, models.Activity)] == [80]
 
 
+def test_blank_daily_ids_survive_a_reimport(session, tmp_path):
+    """These four made a random uuid4 for a blank id, so every re-import
+    gave the same day a new id; _row_id gives the same one each time."""
+    files = {models.Readiness: "dailyreadiness.csv", models.Resilience: "dailyresilience.csv",
+             models.Activity: "dailyactivity.csv", models.Sleep: "dailysleep.csv"}
+    for name in files.values():
+        write(tmp_path / name, "id;day;score\n;2026-01-01;70\n;2026-01-02;71\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    first = {m: sorted(r.id for r in rows(session, m)) for m in files}
+    OuraParser(session).parse_directory(str(tmp_path))
+    for model, ids in first.items():
+        assert len(set(ids)) == 2, model.__tablename__
+        assert sorted(r.id for r in rows(session, model)) == ids, model.__tablename__
+
+
 def test_utf8_bom_does_not_hide_the_first_column(base, tmp_path):
     """Excel and other Windows tools save CSVs with a BOM; the first header
     then read as '\\ufeffid' and the id column was lost."""

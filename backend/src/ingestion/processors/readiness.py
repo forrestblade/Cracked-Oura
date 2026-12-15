@@ -1,5 +1,4 @@
 import pandas as pd
-import uuid
 import logging
 from backend.src.models import Readiness, Resilience
 from backend.src.ingestion.base import IngestionBase
@@ -21,17 +20,8 @@ class ReadinessProcessor(IngestionBase):
 
             contributors = self._parse_json_col(row.get("contributors")) or {}
 
-            # Robust ID generation
-            id_val = row.get("id")
-            if (
-                pd.isna(id_val)
-                or str(id_val).lower() == "nan"
-                or str(id_val).strip() == ""
-            ):
-                id_val = str(uuid.uuid4())
-
             rec = Readiness(
-                id=str(id_val),
+                id=self._row_id(row),
                 day=day_val,
                 score=self._parse_int(row.get("score")),
                 temperature_deviation=self._parse_float(
@@ -61,7 +51,7 @@ class ReadinessProcessor(IngestionBase):
                 contributors = self._parse_json_col(row.get("contributors"))
 
                 rec = Resilience(
-                    id=str(row.get("id")) if row.get("id") else str(uuid.uuid4()),
+                    id=self._row_id(row),
                     day=day_val,
                     level=row.get("level"),
                     # Flattened contributors

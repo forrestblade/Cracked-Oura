@@ -34,7 +34,7 @@ class ActivityProcessor(IngestionBase):
                 day_start = datetime.combine(day_val, datetime.min.time())
 
                 rec = Activity(
-                    id=str(row.get("id")) if row.get("id") else str(uuid.uuid4()),
+                    id=self._row_id(row),
                     day=day_val,
                     score=self._parse_int(row.get("score")),
                     steps=self._parse_int(row.get("steps")),
