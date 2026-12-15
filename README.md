@@ -452,6 +452,8 @@ picks the backend's Python. `npm run test:unit` runs the Vitest suite in
   sends and says which queries were refused or failed; it and the Python
   test share
   `frontend/tests/fixtures/analyst-thoughts.json`.
+- `utils.test.ts`: which fields count as a day of samples (their date
+  range is locked to the selected day) and which as one value a day.
 
 The chart helpers read dates in local time, so run the suite in another
 zone too, for example `TZ=Pacific/Auckland npm run test:unit`.
