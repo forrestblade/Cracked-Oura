@@ -98,7 +98,7 @@ def load_records(events_path: Path):
     if bad:
         print(f"  [decode] skipped {bad} unreadable line(s) in {events_path.name}")
 
-    sessions = []
+    sessions: list[list[dict]] = []
     for row in rows:
         if not sessions or row["ts"] - sessions[-1][-1]["ts"] > 120:
             sessions.append([])
@@ -159,7 +159,10 @@ def resolve_times(records):
     """
     # --- segment on restarts: boot-generation change (reboot detected at
     # drain-session level) OR in-stream 0x41 with ring_time regression ---
-    segments, cur, prev_rt, cur_gen = [], [], None, None
+    segments: list[list[dict]] = []
+    cur: list[dict] = []
+    prev_rt: int | None = None
+    cur_gen = None
     for rec in records:
         rt = rec["ring_time"]
         gen = rec.get("generation", 0)
@@ -263,7 +266,7 @@ def cmd_decode(events_path: Path, out_path: Path):
                 "type": f"0x{rec['type']:02x}" if isinstance(rec["type"], int) else rec["type"],
                 "name": rec["name"], "data": rec["data"],
             }) + "\n")
-    counts = {}
+    counts: dict[str, int] = {}
     for rec in records:
         counts[rec["name"]] = counts.get(rec["name"], 0) + 1
     print(f"{len(records)} unique records -> {out_path}")

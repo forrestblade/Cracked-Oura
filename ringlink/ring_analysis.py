@@ -120,7 +120,8 @@ def detect_sessions(records: list[dict]) -> list[dict]:
     periods = sorted((r for r in records
                       if r["type"] == 0x6A and r.get("utc_ms")),
                      key=lambda r: r["utc_ms"])
-    sessions, cur = [], []
+    sessions: list[list[dict]] = []
+    cur: list[dict] = []
     for r in periods:
         if cur and r["utc_ms"] - cur[-1]["utc_ms"] > SESSION_GAP_S * 1000:
             sessions.append(cur)

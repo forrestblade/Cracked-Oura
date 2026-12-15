@@ -25,6 +25,7 @@ import sys
 import time
 from pathlib import Path
 from queue import Queue, Empty
+from typing import Any
 
 from private_file import write_private
 
@@ -116,12 +117,13 @@ class OuraRing(BLEDriverObserver, BLEAdapterObserver):
         self.adapter.driver.observer_register(self)
         self.adapter.default_mtu = 247
         self.verbose = verbose
-        self.conn = None
-        self.conn_q = Queue()
-        self.rx = Queue()
-        self.devices = {}  # addr_str -> (name, rssi, BLEGapAddr)
-        self._target = None
-        self._connecting_addr = None
+        self.conn: int | None = None
+        self.conn_q: Queue[int] = Queue()   # conn handles from on_gap_evt_connected
+        self.rx: Queue[bytes] = Queue()     # notification payloads
+        # addr_str -> (name, rssi, BLEGapAddr)
+        self.devices: dict[str, tuple[str, int, Any]] = {}
+        self._target: str | None = None
+        self._connecting_addr: str | None = None
         self._saved_addr = ADDR_FILE.read_text().strip() if ADDR_FILE.exists() else None
 
     # --- lifecycle ---------------------------------------------------------
@@ -158,7 +160,7 @@ class OuraRing(BLEDriverObserver, BLEAdapterObserver):
           to save battery, especially after extended idle) — a single scan
           window can easily miss it, so rescan instead of giving up;
         - radio-level link failures (BLEHci.conn_failed_to_be_established)."""
-        last_err = None
+        last_err: Exception | None = None
         for attempt in range(1, attempts + 1):
             self._target = name_contains.lower()
             self._connecting_addr = None

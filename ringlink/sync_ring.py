@@ -442,7 +442,8 @@ def main():
                                  last_error=f"{type(e).__name__}: {e}")
                     time.sleep(delay)
         if n is None:
-            raise last_exc
+            # every cycle failed (CONNECT_CYCLES >= 1, so one ran)
+            raise last_exc or RuntimeError("no connect cycle ran")
 
         write_status("syncing", phase="ingesting", frames_drained=n)
         decode_events.cmd_decode(EVENTS_FILE, decode_events.DECODED_FILE)
