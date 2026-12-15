@@ -79,6 +79,40 @@ jobs:
       - name: Tests (sync, parsing, ingestion, API)
         run: python -m pytest -q -ra
 
+  ringlink-py310:
+    # ringlink runs in its own Python 3.10 venv (pc-ble-driver-py has no
+    # wheels for newer Pythons). mypy --python-version 3.10 above catches
+    # newer stdlib names; this catches newer syntax (3.12 f-strings,
+    # except*) and behaviour (fromisoformat reading "Z") on the real 3.10.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.10"
+      # Nothing these tests import needs the dongle driver or the backend's
+      # requirements; ringlink's own stdlib-only code is what runs here.
+      - run: pip install pytest
+      - name: Byte-compile ring link and the backend code it imports
+        # Includes oura_ring.py, blescan.py and openring/, which no test
+        # here can import without the BLE libraries.
+        run: python -m compileall -q ringlink backend/__init__.py backend/src/__init__.py backend/src/sync_lock.py backend/src/pyexe.py
+      - name: Ring link tests on Python 3.10
+        # The tests that import only ringlink, backend/src/sync_lock.py and
+        # backend/src/pyexe.py. The others need the backend's packages,
+        # which ringlink's venv does not have; they run in the backend job.
+        run: >-
+          python -m pytest -q -ra
+          tests/test_decode_events_io.py
+          tests/test_decode_events_time.py
+          tests/test_framing.py
+          tests/test_private_file.py
+          tests/test_pyexe.py
+          tests/test_ring_analysis.py
+          tests/test_ring_daemon.py
+          tests/test_sync_lock_race.py
+          tests/test_sync_ring.py
+
   backend-windows:
     # The sync lock uses msvcrt.locking() on Windows and the ring key writer
     # creates its temp file with O_EXCL; neither branch runs on Linux or

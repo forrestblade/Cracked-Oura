@@ -430,7 +430,10 @@ file, and the data-folder and config handling. `mypy` checks
 `backend/src` and `ringlink/` (`mypy.ini`; the BLE driver libraries are
 untyped there, since they only install in ringlink's Python 3.10 venv);
 the second `mypy` run checks `ringlink/` and the backend code it imports
-against Python 3.10's standard library. `npm run test:electron` tests how Electron
+against Python 3.10's standard library. CI also byte-compiles `ringlink/`
+and runs the ring link's tests on Python 3.10 itself (the
+`ringlink-py310` job in `.github/workflows/ci.yml`; any Python 3.10 with
+`pip install pytest` will do). `npm run test:electron` tests how Electron
 picks the backend's Python. `npm run test:unit` runs the Vitest suite in
 `frontend/tests/*.test.ts` (Node 22.12 or newer):
 
