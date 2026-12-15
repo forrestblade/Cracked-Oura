@@ -79,3 +79,28 @@ def test_offline_ingest_without_events_file_does_nothing(daemon, monkeypatch):
     monkeypatch.setattr(daemon, "run_pipeline", lambda: pytest.fail("ran"))
     daemon.maybe_ingest_offline()
     assert not sync_ring.STATUS_FILE.exists()
+
+
+def test_ingest_that_exits_is_reported_and_the_daemon_carries_on(
+        daemon, monkeypatch):
+    """cmd_ingest ends with sys.exit when it fails or times out; in the
+    daemon that must become a reported error, not the end of the process."""
+    import decode_events
+    steps = []
+    monkeypatch.setattr(decode_events, "cmd_decode", lambda *a, **k: steps.append("decode"))
+    monkeypatch.setattr(decode_events, "cmd_export", lambda *a, **k: steps.append("export"))
+    monkeypatch.setattr(decode_events, "rotate_events", lambda *a, **k: steps.append("rotate"))
+
+    def stuck(*a, **k):
+        raise SystemExit("ingest stopped after 600 s without finishing; "
+                         "the next run ingests again")
+
+    monkeypatch.setattr(decode_events, "cmd_ingest", stuck)
+    daemon.EVENTS_FILE.write_text("x\n")
+    daemon.maybe_ingest_offline()  # must not raise SystemExit
+    assert steps == ["decode", "export"]  # nothing rotated away
+    st = sync_ring.read_status()
+    assert st["last_error"] == (
+        "ingest: PipelineError: ingest stopped after 600 s without "
+        "finishing; the next run ingests again")
+    assert daemon.LAST_INGEST_SIZE == -1  # retried when the throttle allows
