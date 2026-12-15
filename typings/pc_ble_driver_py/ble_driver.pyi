@@ -11,7 +11,7 @@ from typing import Any
 
 # A connection handle is an int, but OuraRing keeps it in an
 # `int | None` field and calls these only once connected; typing it int
-# here would flag those 7 calls without narrowing they do not need today.
+# here would flag 6 calls and one db_conns lookup that need no narrowing today.
 _ConnHandle = Any
 
 # The SWIG extension module (sd_ble_gap_connect_cancel and friends).
