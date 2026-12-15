@@ -427,8 +427,9 @@ racing for the sync lock), the daemon lock, the
 API (`/api/ring/*`, `/api/query`, the ZIP upload, CORS and the
 Origin/Host check), the analyst's tool-call reports, the Claude token
 file, and the data-folder and config handling. `mypy` checks
-`backend/src` and `ringlink/` (`mypy.ini`; the BLE driver libraries are
-untyped there, since they only install in ringlink's Python 3.10 venv);
+`backend/src` and `ringlink/` (`mypy.ini`; pc-ble-driver-py only installs
+in ringlink's Python 3.10 venv, so `typings/pc_ble_driver_py/` stubs the
+part of it `oura_ring.py` uses, and bleak stays untyped);
 the second `mypy` run checks `ringlink/` and the backend code it imports
 against Python 3.10's standard library. CI also byte-compiles `ringlink/`
 and runs the ring link's tests on Python 3.10 itself (the
