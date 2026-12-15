@@ -9,7 +9,6 @@ import zipfile
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.src import paths
 from backend.src.api import claude, main, routes
 
 BASE = "http://127.0.0.1:8000"
@@ -119,13 +118,12 @@ def test_write_routes_are_listed():
 
 @pytest.mark.parametrize("method, path", WRITE_ROUTES,
                          ids=[f"{m} {p}" for m, p in WRITE_ROUTES])
-def test_every_write_route_refuses_a_foreign_origin(method, path, monkeypatch,
-                                                   tmp_path):
+def test_every_write_route_refuses_a_foreign_origin(method, path):
     # The middleware answers before the route runs, so no route needs a
     # stub: "origin not allowed" is its text, not any route's. Should the
-    # check ever be lost, the routes that do run write to tmp_path, not to
-    # the real data folder.
-    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path))
+    # check ever be lost, the routes that do run write to the session's temp
+    # data folder (tests/conftest.py), not to the real one: the database
+    # binds its path at import, so a setenv here would not move it.
     r = client.request(method, path,
                        headers={"Origin": "https://evil.example"})
     assert r.status_code == 403
