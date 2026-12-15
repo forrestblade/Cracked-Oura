@@ -426,7 +426,8 @@ racing for the sync lock), the daemon lock, the
 API (`/api/ring/*`, `/api/query`, the ZIP upload, CORS and the
 Origin/Host check), the analyst's tool-call reports, the Claude token
 file, and the data-folder and config handling. `mypy` checks
-`backend/src` only (`mypy.ini`). `npm run test:electron` tests how Electron
+`backend/src` and `ringlink/` (`mypy.ini`; the BLE driver libraries are
+untyped there, since they only install in ringlink's Python 3.10 venv). `npm run test:electron` tests how Electron
 picks the backend's Python. `npm run test:unit` runs the Vitest suite in
 `frontend/tests/*.test.ts` (Node 22.12 or newer):
 

@@ -4,3 +4,6 @@
 mypy>=2.4,<3
 pandas-stubs
 types-requests
+# for mypy on ringlink/: oura_ring.py imports pyserial and cryptography
+types-pyserial
+cryptography
