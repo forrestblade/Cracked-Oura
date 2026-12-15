@@ -408,6 +408,7 @@ backend/venv/bin/python -m pip install -r backend/requirements-dev.txt
 backend/venv/bin/python -m pytest -q
 backend/venv/bin/python -m flake8 --select=F --extend-exclude ringlink/openring backend/src ringlink tests
 backend/venv/bin/python -m mypy
+backend/venv/bin/python -m mypy --python-version 3.10 ringlink
 
 # Frontend
 cd frontend
@@ -427,7 +428,9 @@ API (`/api/ring/*`, `/api/query`, the ZIP upload, CORS and the
 Origin/Host check), the analyst's tool-call reports, the Claude token
 file, and the data-folder and config handling. `mypy` checks
 `backend/src` and `ringlink/` (`mypy.ini`; the BLE driver libraries are
-untyped there, since they only install in ringlink's Python 3.10 venv). `npm run test:electron` tests how Electron
+untyped there, since they only install in ringlink's Python 3.10 venv);
+the second `mypy` run checks `ringlink/` and the backend code it imports
+against Python 3.10's standard library. `npm run test:electron` tests how Electron
 picks the backend's Python. `npm run test:unit` runs the Vitest suite in
 `frontend/tests/*.test.ts` (Node 22.12 or newer):
 
