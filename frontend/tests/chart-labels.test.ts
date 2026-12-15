@@ -28,6 +28,8 @@ describe('tickLabel', () => {
 
     test('anything else is shown as it is', () => {
         expect(tickLabel('deep sleep')).toBe('deep sleep');
+        // has a 'T' but is no time: not "Invalid Date"
+        expect(tickLabel('Total')).toBe('Total');
         expect(tickLabel('')).toBe('');
     });
 });
@@ -43,6 +45,7 @@ describe('tooltipTitle', () => {
 
     test('anything else is shown as it is', () => {
         expect(tooltipTitle('deep sleep')).toBe('deep sleep');
+        expect(tooltipTitle('Total')).toBe('Total');
         expect(tooltipTitle('')).toBe('');
     });
 });

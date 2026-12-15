@@ -39,6 +39,13 @@ test('a result without ok (an older backend) counts as run', () => {
     ])).toEqual([{ query: 'SELECT 1', ok: true }]);
 });
 
+test('a failed result without an error field gives no reason, not "undefined"', () => {
+    expect(sqlRuns([
+        { step: 1, type: 'tool_call', tool: 'sql_query', params: { query: 'SELECT 1' } },
+        { step: 2, type: 'tool_result', ok: false, content: '{"detail": "locked"}' },
+    ])).toEqual([{ query: 'SELECT 1', ok: false, error: undefined }]);
+});
+
 test('the heading says Executed only for queries that ran', () => {
     const ok = { query: 'q', ok: true };
     const no = { query: 'q', ok: false };

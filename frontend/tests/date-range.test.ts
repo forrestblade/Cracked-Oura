@@ -24,6 +24,8 @@ describe('isSubDayWindow', () => {
         expect(isSubDayWindow({ type: 'relative', value: 6, unit: 'days' })).toBe(false);
         expect(isSubDayWindow({ type: 'relative', unit: 'hours' })).toBe(false);
         expect(isSubDayWindow({ type: 'last_30', unit: 'hours' })).toBe(false);
+        // value and unit left over from an earlier relative setting
+        expect(isSubDayWindow({ type: 'last_30', value: 6, unit: 'hours' })).toBe(false);
         expect(isSubDayWindow(undefined)).toBe(false);
     });
 });
@@ -33,6 +35,8 @@ describe('resolveDateRange', () => {
         expect(range({ type: 'last_90' }, NOON, '2026-03-10T08:00', 'heartrate.hr_data'))
             .toEqual({ startDate: '2026-03-10', endDate: '2026-03-10' });
         expect(resolveDateRange({ dateRange: { type: 'all' }, date: '2026-03-10', dataKey: 'x', chartType: 'table', now: NOON }))
+            .toEqual({ startDate: '2026-03-10', endDate: '2026-03-10' });
+        expect(resolveDateRange({ dateRange: { type: 'all' }, date: '2026-03-10T08:00', dataKey: 'x', chartType: 'table', now: NOON }))
             .toEqual({ startDate: '2026-03-10', endDate: '2026-03-10' });
     });
 
@@ -54,6 +58,9 @@ describe('resolveDateRange', () => {
             .toEqual({ startDate: '2026-02-08', endDate: '2026-03-10' });
         expect(range({ type: 'relative', value: 1, unit: 'years' }))
             .toEqual({ startDate: '2025-03-10', endDate: '2026-03-10' });
+        // a year back over a leap day is a calendar year, not 365 days
+        expect(range({ type: 'relative', value: 1, unit: 'years' }, local(2028, 3, 1, 12)))
+            .toEqual({ startDate: '2027-03-01', endDate: '2028-03-01' });
         expect(range({ type: 'relative' }))
             .toEqual({ startDate: '2026-03-03', endDate: '2026-03-10' });
     });
@@ -76,6 +83,11 @@ describe('resolveDateRange', () => {
             windowStart: new Date(end - 90 * 60_000).toISOString(),
             windowEnd: new Date(end).toISOString(),
         });
+    });
+
+    test('to_today keeps its own start and ends on the local today', () => {
+        expect(range({ type: 'to_today', startDate: '2025-11-02' }, NOON, '2026-01-05'))
+            .toEqual({ startDate: '2025-11-02', endDate: '2026-03-10' });
     });
 
     test('selected_day is the selected date only', () => {
