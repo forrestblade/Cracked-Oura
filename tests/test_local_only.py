@@ -142,3 +142,16 @@ READ_ONLY_GETS = {
 
 def test_get_routes_are_the_known_read_only_ones():
     assert {p for m, p in _routes() if m == "GET"} == READ_ONLY_GETS
+
+
+@pytest.mark.parametrize("origin, code", [
+    ("https://evil.example", 1008),     # refused by the middleware
+    ("http://localhost:5173", 1000),    # let through; no such route
+])
+def test_websocket_from_a_foreign_origin_is_refused(origin, code):
+    from starlette.websockets import WebSocketDisconnect
+    with pytest.raises(WebSocketDisconnect) as e:
+        with client.websocket_connect("ws://127.0.0.1:8000/api/ws",
+                                      headers={"Origin": origin}):
+            pass
+    assert e.value.code == code
