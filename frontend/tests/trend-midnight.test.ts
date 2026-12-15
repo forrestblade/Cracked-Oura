@@ -65,17 +65,27 @@ describe('rangeNow', () => {
         // About 28,000 cases: collect the mismatches and assert once (an
         // expect() per case took 6.6 s on a busy machine).
         const mismatches: string[] = [];
+        // resolveDateRange is pure, so a "now" it has already seen for this
+        // range gives the same answer again. rangeNow is still called for
+        // every case and its result looked up by exact time: when it is right
+        // all hours of a day share one entry, which halves the work.
+        const seen = DAY_RANGES.map(() => new Map<number, string>());
         for (let d = local(2026, 1, 1); d.getFullYear() === 2026; d = local(2026, d.getMonth() + 1, d.getDate() + 1)) {
             for (const h of [0, 1, 2, 3, 12, 23]) {
                 const real = local(2026, d.getMonth() + 1, d.getDate(), h, 30);
-                for (const dateRange of DAY_RANGES) {
+                DAY_RANGES.forEach((dateRange, r) => {
                     const input = { dateRange, date: '2026-02-14', dataKey: 'daily_readiness.score' };
-                    const got = resolveDateRange({ ...input, now: rangeNow(dateRange, real.getTime(), key(real)) });
-                    const want = resolveDateRange({ ...input, now: real });
-                    if (JSON.stringify(got) !== JSON.stringify(want)) {
-                        mismatches.push(`${real.toString()} ${JSON.stringify(dateRange)}: ${JSON.stringify(got)} != ${JSON.stringify(want)}`);
+                    const now = rangeNow(dateRange, real.getTime(), key(real));
+                    let got = seen[r].get(now.getTime());
+                    if (got === undefined) {
+                        got = JSON.stringify(resolveDateRange({ ...input, now }));
+                        seen[r].set(now.getTime(), got);
                     }
-                }
+                    const want = JSON.stringify(resolveDateRange({ ...input, now: real }));
+                    if (got !== want) {
+                        mismatches.push(`${real.toString()} ${JSON.stringify(dateRange)}: ${got} != ${want}`);
+                    }
+                });
             }
         }
         expect(mismatches).toEqual([]);
