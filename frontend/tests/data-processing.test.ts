@@ -322,6 +322,33 @@ describe('normalizeTimeSeriesData: intraday samples', () => {
         expect(out.data[0].heart_rate).toBe(60);
         expect(out.data.at(-1)?.heart_rate).toBe(70);
     });
+
+    test('a date-only range covers that whole local day, 00:00 to 23:55, once', () => {
+        const items = [{ timestamp: '2024-01-15T12:00:00', bpm: 60 }];
+        const out = normalizeTimeSeriesData([{ date: '2024-01-15', hr: items }], 'hr', null, '2024-01-15', '2024-01-15');
+        expect(out.data).toHaveLength(24 * 12);
+        expect(out.data[0].date).toBe(localIso(2024, 1, 15, 0, 0));
+        expect(out.data.at(-1)?.date).toBe(localIso(2024, 1, 15, 23, 55));
+        expect(out.data[12 * 12].hr).toBe(60);
+    });
+
+    test('exactly 2000 five-minute steps still use the 5-minute grid', () => {
+        const items = [{ timestamp: '2024-01-01T00:00:00', bpm: 60 }];
+        const start = new Date(2024, 0, 1);
+        const end = new Date(start.getTime() + 2000 * 5 * MIN);
+        const out = normalizeTimeSeriesData([{ date: '2024-01-01', hr: items }], 'hr', null,
+            start.toISOString(), end.toISOString());
+        expect(out.data).toHaveLength(2001);
+        expect(new Date(out.data[1].date).getTime() - start.getTime()).toBe(5 * MIN);
+    });
+
+    test('flat rows whose value is a sample object are read like nested samples', () => {
+        const data: DatedRow[] = [
+            { date: '2024-01-01T10:00:00', hr: { bpm: 60 } },
+            { date: '2024-01-01T10:05:00', hr: { bpm: 61 } },
+        ];
+        expect(normalizeTimeSeriesData(data, 'hr').data.map(p => p.hr)).toEqual([60, 61]);
+    });
 });
 
 describe('normalizeTimeSeriesData: malformed rows', () => {
