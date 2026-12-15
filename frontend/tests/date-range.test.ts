@@ -129,5 +129,5 @@ describe('historyStart', () => {
             if (historyStart(day) !== calendarDaysBefore(day, 365)) wrong.push(day);
         }
         expect(wrong).toEqual([]);
-    });
+    }, 20_000); // 7,300 days: 0.4 to 1 s alone, so Vitest's 5 s default is tight on a busy runner
 });
