@@ -8,6 +8,10 @@ then holds the run (and so the lock) for <hold seconds>. With a go file,
 the process writes ready-<pid> and waits for the go file before main(),
 so several processes can be released at the same moment. With
 SYNC_CHILD_DEADLINE_S set, the run's deadline is that many seconds.
+With SYNC_CHILD_HANG_INGEST set, the real cmd_ingest runs (with
+SYNC_CHILD_INGEST_MARGIN_S as INGEST_MARGIN_S when set) and starts an ingest
+child that writes ingest-<its pid>, sleeps a minute and then writes
+ingest-done: a stuck ingest, in a real process of its own.
 """
 from __future__ import annotations
 
@@ -40,7 +44,23 @@ def main() -> int:
     sync_ring.LOCK_TRIES = 1
     if os.environ.get("SYNC_CHILD_DEADLINE_S"):
         sync_ring.RUN_DEADLINE_S = float(os.environ["SYNC_CHILD_DEADLINE_S"])
-    for step in ("cmd_decode", "cmd_export", "cmd_ingest"):
+    steps = ["cmd_decode", "cmd_export"]
+    if os.environ.get("SYNC_CHILD_HANG_INGEST"):
+        if os.environ.get("SYNC_CHILD_INGEST_MARGIN_S"):
+            sync_ring.INGEST_MARGIN_S = float(
+                os.environ["SYNC_CHILD_INGEST_MARGIN_S"])
+        os.environ["CRACKED_OURA_PYTHON"] = sys.executable
+        decode_events.EXPORT_ZIP = d / "export.zip"
+        decode_events.EXPORT_ZIP.touch()
+        decode_events.INGEST_SNIPPET = (
+            "import os, time\n"
+            "d = os.path.dirname(r'{zip}')\n"
+            "open(os.path.join(d, f'ingest-{{os.getpid()}}'), 'w').close()\n"
+            "time.sleep(60)\n"
+            "open(os.path.join(d, 'ingest-done'), 'w').close()\n")
+    else:
+        steps.append("cmd_ingest")
+    for step in steps:
         setattr(decode_events, step, lambda *a, **k: None)
 
     def session() -> int:

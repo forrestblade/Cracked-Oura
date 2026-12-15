@@ -18,13 +18,15 @@ CHILD = Path(__file__).with_name("sync_ring_child.py")
 
 
 def start(d: Path, hold: float, go: Path | None = None,
-          deadline: float | None = None) -> subprocess.Popen:
+          deadline: float | None = None,
+          **child_env: str) -> subprocess.Popen:
     args = [sys.executable, str(CHILD), str(d), str(hold)]
     if go is not None:
         args.append(str(go))
     env = dict(os.environ)
     if deadline is not None:
         env["SYNC_CHILD_DEADLINE_S"] = str(deadline)
+    env.update({f"SYNC_CHILD_{k.upper()}": v for k, v in child_env.items()})
     return subprocess.Popen(args, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, env=env)
 
@@ -106,3 +108,43 @@ def test_a_hung_run_is_stopped_at_its_deadline(tmp_path):
         f.unlink()
 
     assert len(race(tmp_path, 2)) == 1
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="os.kill(pid, 0) is a liveness check on POSIX only")
+def test_no_ingest_outlives_the_run_deadline(tmp_path):
+    """The other should-fix from review: a run its deadline ended left the
+    ingest child running on its own (os._exit does not take children with
+    it), free to load into the database beside the next run's ingest. The
+    ingest is now killed INGEST_MARGIN_S before the deadline, so the run
+    ends by itself and its stuck child is gone. Deadline 10 s, margin 3 s:
+    the child gets about 6.5 s, and sleeps 60."""
+    run = start(tmp_path, hold=0.5, deadline=10, hang_ingest="1",
+                ingest_margin_s="3")
+    try:
+        out, _ = run.communicate(timeout=60)
+    finally:
+        if run.poll() is None:
+            run.kill()
+            run.wait()
+    pids = [int(f.name.split("-")[1]) for f in tmp_path.glob("ingest-[0-9]*")]
+    left = [p for p in pids if alive(p)]
+    for p in left:  # never leave a stray child behind, pass or fail
+        os.kill(p, 9)
+    assert len(pids) == 1, out
+    assert left == [], "the ingest child outlived its run"
+    assert not (tmp_path / "ingest-done").exists()
+    # The run stopped the ingest itself; the deadline never fired.
+    assert run.returncode == 1, out
+    st = json.loads((tmp_path / "ring_status.json").read_text())
+    assert st["last_sync_ok"] is False
+    assert st["last_error"].startswith("ingest stopped after"), st
+    assert not lock_held(tmp_path / ".sync.flock")
