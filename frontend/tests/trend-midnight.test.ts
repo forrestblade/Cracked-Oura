@@ -62,17 +62,24 @@ describe('rangeNow', () => {
 
     test('for whole-day ranges the result is the same as with the real time, all year', () => {
         // Every day of 2026 (DST days included) at several times of day.
+        // About 28,000 cases: collect the mismatches and assert once (an
+        // expect() per case took 6.6 s on a busy machine).
+        const mismatches: string[] = [];
         for (let d = local(2026, 1, 1); d.getFullYear() === 2026; d = local(2026, d.getMonth() + 1, d.getDate() + 1)) {
             for (const h of [0, 1, 2, 3, 12, 23]) {
                 const real = local(2026, d.getMonth() + 1, d.getDate(), h, 30);
                 for (const dateRange of DAY_RANGES) {
                     const input = { dateRange, date: '2026-02-14', dataKey: 'daily_readiness.score' };
-                    expect(resolveDateRange({ ...input, now: rangeNow(dateRange, real.getTime(), key(real)) }))
-                        .toEqual(resolveDateRange({ ...input, now: real }));
+                    const got = resolveDateRange({ ...input, now: rangeNow(dateRange, real.getTime(), key(real)) });
+                    const want = resolveDateRange({ ...input, now: real });
+                    if (JSON.stringify(got) !== JSON.stringify(want)) {
+                        mismatches.push(`${real.toString()} ${JSON.stringify(dateRange)}: ${JSON.stringify(got)} != ${JSON.stringify(want)}`);
+                    }
                 }
             }
         }
-    });
+        expect(mismatches).toEqual([]);
+    }, 20_000); // about 2 s alone; Vitest's 5 s default is too tight on a busy runner
 });
 
 describe('trend ranges at local midnight', () => {
