@@ -159,3 +159,77 @@ def test_torn_battery_log_line_does_not_stop_the_export(tmp_path, export_dir):
     de.cmd_export(events, min_temp_c=20)
     batt = read_csv(export_dir / "ringbatterylevel.csv")
     assert [row[1] for row in batt[1:]] == ["79"]
+
+
+# --- cmd_export: heart rate sources, charging, local time ----------------------
+
+def ibi_payload(ibis):
+    """0x60 IbiAndAmplitudeEvent, inverse of the vendored decoder's IBI bits:
+    bits 3-10 in byte i, bit 0 in byte 6+i, bits 1-2 packed in bytes 12-13."""
+    p = bytearray(14)
+    for i, v in enumerate(ibis):
+        p[i] = v >> 3
+        p[6 + i] = v & 1
+        mid = (v >> 1) & 3
+        if i < 4:
+            p[12] |= mid << (6 - 2 * i)
+        else:
+            p[13] |= mid << (6 - 2 * (i - 4))
+    return bytes(p)
+
+
+def green_payload(samples):
+    """0x80 GreenIbiQuality: (value_11bit, quality_a, quality_b) per pair."""
+    out = bytearray()
+    for v, qa, qb in samples:
+        out += bytes([v >> 3, (v & 7) | (qa << 3) | (qb << 5)])
+    return bytes(out)
+
+
+def test_ibi_payload_round_trips_through_the_decoder():
+    from openring import decoders
+    ibis = [800, 801, 1023, 1500, 333, 2047]
+    assert decoders.decode(0x60, ibi_payload(ibis))["ibi_ms"] == ibis
+
+
+def test_export_heart_rate_from_hrv_pairs_ibis_and_green_led(tmp_path, export_dir):
+    raw = (inner_record(0x42, 100, time_sync_payload(T0))
+           # two (hr, rmssd) pairs: the last at the frame, the first 5 min before
+           + inner_record(0x5D, 100 + 6000, bytes([55, 40, 57, 42]))
+           # six IBIs of 1000 ms -> 60 bpm; 100 ms is out of range and dropped
+           + inner_record(0x60, 100 + 9000, ibi_payload([1000, 1000, 1000, 1000, 1000, 100]))
+           # green LED: three good 750 ms samples -> 80 bpm, one bad-quality one
+           + inner_record(0x80, 100 + 12000, green_payload(
+               [(750, 0, 0), (750, 1, 0), (750, 0, 0), (400, 2, 0)])))
+    de.cmd_export(write_events(tmp_path / "e.jsonl", [(T0 + 1260, raw)]), min_temp_c=20)
+    hr = read_csv(export_dir / "heartrate.csv")[1:]
+    t = T0 * 1000
+
+    assert hr == [
+        [de.iso_local(t + 300_000), "55", "rest"],
+        [de.iso_local(t + 600_000), "57", "rest"],
+        [de.iso_local(t + 900_000), "60", "awake"],
+        [de.iso_local(t + 1_200_000), "80", "awake"],
+    ]
+
+
+def test_export_marks_battery_rows_while_charging(tmp_path, export_dir):
+    raw = (inner_record(0x42, 100, time_sync_payload(T0))
+           + inner_record(0x45, 150, bytes([8]))       # state 8: charging
+           + inner_record(0x61, 200, BATT))
+    de.cmd_export(write_events(tmp_path / "e.jsonl", [(T0 + 60, raw)]), min_temp_c=20)
+
+    assert read_csv(export_dir / "ringbatterylevel.csv")[1:] == [
+        [de.iso_local(T0 * 1000 + 100 * 100), "64", "1", "1"]]
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="needs time.tzset")
+def test_iso_local_is_wall_clock_time_not_utc(monkeypatch):
+    monkeypatch.setenv("TZ", "America/Chicago")
+    time.tzset()
+    try:
+        # 2026-01-01T12:00:00Z is 06:00 in Chicago (CST, UTC-6).
+        assert de.iso_local(1_767_268_800_000) == "2026-01-01T06:00:00"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
