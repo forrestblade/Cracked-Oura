@@ -171,6 +171,21 @@ def test_day_details_add_that_days_samples_in_time_order(two_days):
     assert [t.skin_temp for t in out["temperature"]] == [35.1]
 
 
+def test_day_rows_fit_the_response_model(two_days):
+    """The route returns database rows; FastAPI's response_model reads
+    them by attribute (from_attributes). Calling the handler directly
+    skips that step, so this does it the same way."""
+    out = run(routes.get_day_data("2026-03-10", include_details=True,
+                                  db=two_days))
+    day = routes.DayDataResponse.model_validate(out)
+
+    assert day.sleep is not None and day.sleep.day == DAY
+    assert day.cardiovascular_age is not None
+    assert [w.id for w in day.workouts] == ["wo-d"]
+    assert [b.level for b in day.ring_battery] == [90, 60, 40]
+    assert day.heart_rate is not None and [h.bpm for h in day.heart_rate] == [50, 70]
+    assert day.temperature is not None and [t.skin_temp for t in day.temperature] == [35.1]
+
 def test_day_with_a_bad_date_is_400(db):
     with pytest.raises(HTTPException) as e:
         run(routes.get_day_data("10-03-2026", db=db))
