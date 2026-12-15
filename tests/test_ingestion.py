@@ -365,6 +365,19 @@ def test_blank_ids_get_their_own_id(session, tmp_path):
         assert all(len(i) == 36 for i in ids), model.__tablename__
 
 
+def test_blank_readiness_ids_do_not_abort_the_import(session, tmp_path):
+    """A blank id went in as "" for every row, the second row hit the
+    UNIQUE id constraint and the import stopped before activity and the
+    files after it."""
+    write(tmp_path / "dailyreadiness.csv", "id;day;score\n;2026-01-01;70\n;2026-01-02;71\n")
+    write(tmp_path / "dailyactivity.csv", "id;day;score\nA;2026-01-01;80\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    ready = rows(session, models.Readiness)
+    assert sorted(r.score for r in ready) == [70, 71]
+    assert all(r.id for r in ready)
+    assert [a.score for a in rows(session, models.Activity)] == [80]
+
+
 def test_utf8_bom_does_not_hide_the_first_column(base, tmp_path):
     """Excel and other Windows tools save CSVs with a BOM; the first header
     then read as '\\ufeffid' and the id column was lost."""

@@ -23,7 +23,11 @@ class ReadinessProcessor(IngestionBase):
 
             # Robust ID generation
             id_val = row.get("id")
-            if pd.isna(id_val) or str(id_val).lower() == "nan":
+            if (
+                pd.isna(id_val)
+                or str(id_val).lower() == "nan"
+                or str(id_val).strip() == ""
+            ):
                 id_val = str(uuid.uuid4())
 
             rec = Readiness(
