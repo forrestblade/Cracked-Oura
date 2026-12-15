@@ -105,7 +105,10 @@ class IngestionBase:
 
     def _upsert(self, model: Type[Base], data: List[Any], index_elements: List[str]):
         """
-        Generic SQLite upsert (INSERT OR REPLACE) implementation.
+        Generic SQLite upsert (INSERT ... ON CONFLICT DO UPDATE), one row per
+        execution (executemany). A single multi-row INSERT binds a variable
+        per column per row and fails past SQLite's limit (32,766 by default:
+        1,261 days of Activity).
         """
         if not data:
             return
@@ -122,7 +125,7 @@ class IngestionBase:
             data = clean_data
 
         try:
-            stmt = insert(model).values(data)
+            stmt = insert(model)
 
             # Columns to update on conflict (all except the index/primary key)
             update_dict = {
@@ -136,7 +139,7 @@ class IngestionBase:
             else:
                 stmt = stmt.on_conflict_do_nothing(index_elements=index_elements)
 
-            self.session.execute(stmt)
+            self.session.connection().execute(stmt, data)
             self.session.commit()
         except Exception as e:
             self.session.rollback()
@@ -152,7 +155,7 @@ class IngestionBase:
         index_elements: List[str],
         batch_size=1000,
     ):
-        """Batch upsert wrapper to avoid SQLite limit restrictions."""
+        """_upsert in batches, each committed on its own, with a log line."""
         if not data:
             return
 

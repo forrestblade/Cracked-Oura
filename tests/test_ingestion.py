@@ -2,15 +2,12 @@
 write Oura export files into SQLite. Uses an in-memory database."""
 from __future__ import annotations
 
-import inspect
-import re
 import sqlite3
 import zipfile
-from datetime import date, datetime
-from pathlib import Path
+from datetime import date, datetime, timedelta
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 
 from backend.src import models
@@ -281,9 +278,8 @@ def test_parse_zip_rejects_a_non_zip(session, tmp_path, caplog):
 
 
 def test_batch_upsert_splits_large_inputs(session, monkeypatch):
-    # Small batches show the split; the next test checks that the real
-    # batch size fits SQLite (2,500 real rows took over a second and passed
-    # just the same without any split).
+    # Small batches show the split (2,500 real rows took over a second and
+    # passed just the same without any split).
     b = IngestionBase(session)
     sizes = []
     upsert = b._upsert
@@ -295,18 +291,74 @@ def test_batch_upsert_splits_large_inputs(session, monkeypatch):
     assert len(rows(session, models.HeartRate)) == 25
 
 
-def test_default_batch_fits_sqlite_variable_limit():
-    # One multi-row INSERT binds a variable per column per row; past
-    # SQLite's limit the whole import fails ("too many SQL variables").
-    batch = inspect.signature(IngestionBase._batch_upsert).parameters["batch_size"].default
-    limit = sqlite3.connect(":memory:").getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
-    # Every model the backend hands to _batch_upsert.
-    src = Path(__file__).resolve().parents[1] / "backend" / "src"
-    names = {n for f in src.rglob("*.py")
-             for n in re.findall(r"self\._batch_upsert\((\w+),", f.read_text())}
-    assert names >= {"HeartRate", "Temperature", "RingBattery"}
-    for model in (getattr(models, n) for n in sorted(names)):
-        assert len(model.__table__.columns) * batch <= limit, model.__tablename__
+# SQLite's default cap on variables in one statement since 3.32. Some
+# builds raise it (Ubuntu's allows 250,000), so these tests set the cap on
+# their own connections and fail the same way on every machine.
+SQLITE_DEFAULT_VARIABLE_LIMIT = 32766
+
+
+def capped_session(limit):
+    engine = create_engine("sqlite://")
+
+    @event.listens_for(engine, "connect")
+    def cap(dbapi_conn, _):
+        dbapi_conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, limit)
+
+    models.Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine)()
+
+
+def import_history(tmp_path, limit, filename, n, prefix):
+    """Imports n days of one daily file, then one heart-rate row after it;
+    returns the session."""
+    start = date(2015, 1, 1)
+    lines = ["id;day;score"] + [
+        f"{prefix}-{i};{(start + timedelta(days=i)).isoformat()};70" for i in range(n)]
+    write(tmp_path / filename, "\n".join(lines) + "\n")
+    write(tmp_path / "heartrate.csv",
+          "timestamp;bpm;source\n2026-01-01T01:00:00;60;rest\n")
+    session = capped_session(limit)
+    OuraParser(session).parse_directory(str(tmp_path))
+    return session
+
+
+def test_years_of_activity_go_in(tmp_path):
+    """Activity has 26 columns, so one multi-row INSERT of more than 1,260
+    days passes SQLite's default cap and fails with "too many SQL variables".
+    (Built here as rows, not a CSV: the processor's per-row date parsing
+    would make this test take several seconds.)"""
+    n = 1300
+    assert n * len(models.Activity.__table__.columns) > SQLITE_DEFAULT_VARIABLE_LIMIT
+    start = date(2015, 1, 1)
+    data = [models.Activity(id=f"A-{i}", day=start + timedelta(days=i), score=70)
+            for i in range(n)]
+    session = capped_session(SQLITE_DEFAULT_VARIABLE_LIMIT)
+    try:
+        IngestionBase(session)._upsert(models.Activity, data, ["day"])
+        assert session.scalar(select(func.count()).select_from(models.Activity)) == n
+    finally:
+        session.close()
+
+
+# The other models that went in as one INSERT. A real history past the
+# 32,766 cap (1,057 sleep sessions; 3,641 days of Sleep or Readiness) takes
+# 5 to 15 s through the processors, so these lower the cap to the old
+# default of 999 and import just past it.
+@pytest.mark.parametrize("name, filename", [
+    ("SleepSession", "sleepmodel.csv"),
+    ("Sleep", "dailysleep.csv"),
+    ("Readiness", "dailyreadiness.csv"),
+    ("Activity", "dailyactivity.csv"),
+])
+def test_a_history_past_the_variable_cap_imports_whole(tmp_path, name, filename):
+    model = getattr(models, name)
+    n = 999 // len(model.__table__.columns) + 5
+    session = import_history(tmp_path, 999, filename, n, name)
+    try:
+        assert session.scalar(select(func.count()).select_from(model)) == n
+        assert len(rows(session, models.HeartRate)) == 1
+    finally:
+        session.close()
 
 
 def test_rows_without_a_timestamp_are_skipped_not_fatal(session, tmp_path):
