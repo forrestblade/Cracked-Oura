@@ -384,3 +384,95 @@ def test_utf8_bom_does_not_hide_the_first_column(base, tmp_path):
     p = write(tmp_path / "workout.csv", "id;day\nW1;2026-01-01\n", encoding="utf-8-sig")
     df = base._read_csv_robust(str(p))
     assert df.columns.tolist() == ["id", "day"] and df["id"][0] == "W1"
+
+
+def test_readiness_without_dailystress(session, tmp_path):
+    write(tmp_path / "dailyreadiness.csv", "id;day;score\nR;2026-01-01;70\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    assert [(r.id, r.score) for r in rows(session, models.Readiness)] == [("R", 70)]
+
+
+def test_dailystress_alone_still_gives_readiness_rows(session, tmp_path):
+    write(tmp_path / "dailystress.csv",
+          "id;day;stress_high;recovery_high;day_summary\nX;2026-01-01;3600;1800;normal\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    (r,) = rows(session, models.Readiness)
+    assert (r.day, r.stress_high, r.day_summary) == (date(2026, 1, 1), 3600, "normal")
+
+
+def test_days_only_in_the_merged_file_keep_their_rows(session, tmp_path):
+    """The outer merges keep days that only dailystress, sleeptime or
+    dailyspo2 has; those rows have no id (NaN) and each needs its own."""
+    write(tmp_path / "dailyreadiness.csv", "id;day;score\nR;2026-01-01;70\n")
+    write(tmp_path / "dailystress.csv",
+          "id;day;stress_high\nX2;2026-01-02;10\nX3;2026-01-03;20\n")
+    write(tmp_path / "dailysleep.csv", "id;day;score\nS;2026-01-01;80\n")
+    write(tmp_path / "sleeptime.csv", "id;day;status\nT2;2026-01-02;ok\n")
+    write(tmp_path / "dailyspo2.csv",
+          "id;day;breathing_disturbance_index\nO3;2026-01-03;3\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    ready = {r.day.day: r for r in rows(session, models.Readiness)}
+    assert sorted(ready) == [1, 2, 3]
+    assert ready[1].id == "R" and (ready[2].stress_high, ready[3].stress_high) == (10, 20)
+    assert len({r.id for r in ready.values()}) == 3 and "nan" not in {r.id for r in ready.values()}
+    sleep = {s.day.day: s for s in rows(session, models.Sleep)}
+    assert sorted(sleep) == [1, 2, 3]
+    assert (sleep[2].status, sleep[3].breathing_disturbance_index) == ("ok", 3)
+    assert len({s.id for s in sleep.values()}) == 3 and "nan" not in {s.id for s in sleep.values()}
+
+
+@pytest.mark.parametrize("name, cells", [
+    ("sleeptime.csv", "id;day;recommendation;status\nT;2026-01-01;earlier;ok\n"),
+    ("dailyspo2.csv", "id;day;breathing_disturbance_index\nO;2026-01-01;3\n"),
+])
+def test_sleeptime_or_spo2_without_dailysleep(session, tmp_path, name, cells):
+    write(tmp_path / name, cells)
+    OuraParser(session).parse_directory(str(tmp_path))
+    (s,) = rows(session, models.Sleep)
+    assert s.day == date(2026, 1, 1)
+    assert (s.status, s.breathing_disturbance_index) in {("ok", None), (None, 3)}
+
+
+def test_activity_day_from_timestamp_when_day_is_blank(session, tmp_path):
+    write(tmp_path / "dailyactivity.csv",
+          "id;day;timestamp;score\nA;;2026-01-05T04:00:00;70\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    assert [(a.day, a.score) for a in rows(session, models.Activity)] == [(date(2026, 1, 5), 70)]
+
+
+def test_sleep_session_without_bedtime_starts_at_midnight(session, tmp_path):
+    write(tmp_path / "sleepmodel.csv",
+          "id;day;bedtime_start;type;sleep_phase_5_min\nS;2026-01-02;;rest;41\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    (s,) = rows(session, models.SleepSession)
+    assert s.start_time == datetime(2026, 1, 2)
+    assert s.sleep_phase_5_min[0]["timestamp"] == "2026-01-02T00:00:00"
+
+
+def test_heart_rate_without_a_source_column_stores_blank(session, tmp_path):
+    write(tmp_path / "heartrate.csv", "timestamp;bpm\n2026-01-01T01:00:00;60\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    assert [(r.bpm, r.source) for r in rows(session, models.HeartRate)] == [(60, "")]
+
+
+def test_failed_upsert_rolls_back_and_raises(session):
+    """A failed batch must be rolled back, not left as an open transaction
+    holding the database, and must not pass silently."""
+    b = IngestionBase(session)
+    with pytest.raises(Exception, match="NOT NULL"):
+        b._upsert(models.RingBattery, [{"timestamp": datetime(2026, 1, 1), "level": None,
+                                        "charging": False, "in_charger": False}],
+                  ["timestamp"])
+    assert not session.in_transaction()  # no write lock left on the file
+    b._upsert(models.HeartRate, [models.HeartRate(timestamp=datetime(2026, 1, 1),
+                                                  bpm=60, source="")], ["timestamp"])
+    assert len(rows(session, models.HeartRate)) == 1
+
+
+def test_a_literal_nan_id_is_treated_as_blank(session, tmp_path):
+    write(tmp_path / "enhancedtag.csv",
+          "id;start_time;tag_type_code\nnan;2026-01-01T20:00:00;coffee\n"
+          "NaN;2026-01-02T20:00:00;alcohol\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    ids = [t.id for t in rows(session, models.Tag)]
+    assert len(ids) == 2 and all(len(i) == 36 for i in ids)
