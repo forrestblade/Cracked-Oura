@@ -96,10 +96,11 @@ jobs:
       - name: Byte-compile ring link and the backend code it imports
         # Includes oura_ring.py, blescan.py and openring/, which no test
         # here can import without the BLE libraries.
-        run: python -m compileall -q ringlink backend/__init__.py backend/src/__init__.py backend/src/sync_lock.py backend/src/pyexe.py
+        run: python -m compileall -q ringlink backend/__init__.py backend/src/__init__.py backend/src/sync_lock.py backend/src/pyexe.py backend/src/paths.py
       - name: Ring link tests on Python 3.10
         # The tests that import only ringlink, backend/src/sync_lock.py and
-        # backend/src/pyexe.py. The others need the backend's packages,
+        # backend/src/pyexe.py (and backend/src/paths.py, which
+        # tests/conftest.py imports). The others need the backend's packages,
         # which ringlink's venv does not have; they run in the backend job.
         run: >-
           python -m pytest -q -ra

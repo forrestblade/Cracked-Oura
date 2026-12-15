@@ -17,7 +17,7 @@ CI = REPO / ".github" / "workflows" / "ci.yml"
 # ringlink's flat modules and its vendored package.
 RINGLINK = {p.stem for p in (REPO / "ringlink").glob("*.py")} | {"openring"}
 # Backend modules that are stdlib only and import fine in ringlink's venv.
-BACKEND_OK = {"backend.src.sync_lock", "backend.src.pyexe"}
+BACKEND_OK = {"backend.src.sync_lock", "backend.src.pyexe", "backend.src.paths"}
 STDLIB = set(sys.stdlib_module_names) | {"__future__"}
 # The CI job installs only pytest: anything else (the BLE driver,
 # cryptography, pyserial, the backend's packages) rules a test out.
@@ -55,11 +55,15 @@ def runs_in_ringlink_venv(path: Path) -> bool:
     return uses_ringlink
 
 
-def ci_py310_tests() -> set[str]:
-    text = CI.read_text()
-    job = re.search(r"^  ringlink-py310:\n(.*?)(?=^  \S)", text, re.S | re.M)
+def ci_py310_job() -> str:
+    job = re.search(r"^  ringlink-py310:\n(.*?)(?=^  \S)", CI.read_text(),
+                    re.S | re.M)
     assert job, "no ringlink-py310 job in ci.yml"
-    return set(re.findall(r"tests/test_\w+\.py", job.group(1)))
+    return job.group(1)
+
+
+def ci_py310_tests() -> set[str]:
+    return set(re.findall(r"tests/test_\w+\.py", ci_py310_job()))
 
 
 def test_ci_py310_lists_every_ring_link_test():
@@ -77,3 +81,20 @@ def test_import_check_tells_ring_link_tests_from_backend_tests():
     assert not runs_in_ringlink_venv(tests / "test_export_csv.py")
     # stdlib only, but no ring link code.
     assert not runs_in_ringlink_venv(tests / "test_gitignore.py")
+
+
+def test_conftest_imports_fine_in_the_ringlink_venv():
+    # pytest loads conftest.py before every listed test, so it may import
+    # only what that job has: the stdlib, pytest, ring link code and the
+    # stdlib-only backend modules.
+    for m in _imports(REPO / "tests" / "conftest.py"):
+        top = m.split(".")[0]
+        assert (top in STDLIB or top in TEST_ONLY or top in RINGLINK
+                or m in BACKEND_OK), m
+
+
+def test_ci_py310_compiles_the_backend_code_it_imports():
+    compile_ = re.search(r"run: python -m compileall (.*)", ci_py310_job())
+    assert compile_, "no compileall step in the ringlink-py310 job"
+    for m in BACKEND_OK:
+        assert m.replace(".", "/") + ".py" in compile_.group(1).split(), m
