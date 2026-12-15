@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from datetime import datetime
 
 import pytest
 
@@ -138,3 +139,133 @@ def test_detect_sessions_splits_on_45_minute_gaps_and_drops_blips():
     sessions = ra.detect_sessions(long_a + blip + long_b)
 
     assert [(s["start_ms"] - START) // EPOCH_MS for s in sessions] == [0, 400]
+
+
+def test_each_staging_condition_decides_on_its_own():
+    """Every block misses exactly one condition of deep or REM and must come
+    out light. The night above passes with any one condition removed."""
+    blocks = [  # (hr, breath_v, motion, state), 6 epochs each
+        (70, 1.0, 30, 0),   # awake: moving
+        (50, 1.0, 0, 1),    # deep
+        (75, 1.0, 0, 1),    # light: classifier asleep and still, HR above median
+        (50, 1.0, 10, 1),   # light: classifier asleep, low HR, but moving
+        (60, 3.0, 1, 0),    # REM: quiet, irregular breathing
+        (60, 0.5, 1, 0),    # light: quiet, regular breathing
+    ]
+    periods = [period(b * 6 + j, *blk) for b, blk in enumerate(blocks) for j in range(6)]
+    night = {"start_ms": START, "end_ms": START + 36 * EPOCH_MS, "periods": periods}
+    staging = ra.stage_session(night)
+
+    assert staging["stages_30s"] == (ra.AWAKE * 6 + ra.DEEP * 6 + ra.LIGHT * 12
+                                     + ra.REM * 6 + ra.LIGHT * 6)
+    # motion 30 / 0 / 0 / 10 / 1 / 1 -> movement 4 / 1 / 1 / 3 / 2 / 2
+    assert staging["movement_30s"] == "".join(c * 6 for c in "411322")
+
+
+def test_epochs_without_a_frame_count_as_medium_movement():
+    night = staged_night()
+    night["periods"] = [p for p in night["periods"] if not 8 <= (p["utc_ms"] - START) // EPOCH_MS <= 11]
+
+    assert ra.stage_session(night)["movement_30s"][8:12] == "3333"
+
+
+def test_lowest_heart_rate_and_how_long_before_waking():
+    sess = {"start_ms": START, "end_ms": START + 15 * 60_000, "periods": []}
+    slow = [1000] * 6  # 60 bpm, in the third 5-minute bucket
+    vitals = ra.session_vitals(sess, [ibi_record(START + 7 * 60_000, IBIS),
+                                      ibi_record(START + 12 * 60_000, slow)])
+
+    assert vitals["hr_items"] == [None, 74.2, 60.0, None]
+    assert vitals["lowest_heart_rate"] == 60
+    assert vitals["average_heart_rate"] == round((74.2 + 60.0) / 2, 1)
+    assert vitals["lowest_hr_min_from_end"] == 5  # one bucket before the last
+
+
+def test_ring_hrv_pairs_are_spaced_five_minutes_back_from_the_frame():
+    sess = {"start_ms": START, "end_ms": START + 15 * 60_000, "periods": []}
+    ring = {"type": 0x5D, "utc_ms": START + 7 * 60_000, "ring_time": None,
+            "data": {"samples_5min": [{"hr_bpm": 58, "rmssd_ms": 41},
+                                      {"hr_bpm": 52, "rmssd_ms": 30}]}}
+    vitals = ra.session_vitals(sess, [ring])
+
+    assert vitals["hrv_items"] == [41.0, 30.0, None, None]
+    assert vitals["hr_items"] == [58.0, 52.0, None, None]
+
+
+def test_skin_temperatures_outside_30_to_42_c_are_ignored():
+    temps = {"type": 0x75, "utc_ms": START + 1000, "ring_time": None,
+             "data": {"temps_c": [36.0, 36.5, 25.0, 45.0]}}
+
+    assert ra.session_vitals(one_bucket_session(), [temps])["temp_c"] == 36.25
+
+
+def summary_of(stages, grid=None, start_ms=START):
+    n = len(stages)
+    grid = grid if grid is not None else [None] * n
+    staging = {"stages_30s": stages, "movement_30s": "1" * n, "grid": grid}
+    sess = {"start_ms": start_ms, "end_ms": start_ms + n * EPOCH_MS, "periods": []}
+    return ra.summarize_session(sess, staging, ra.session_vitals(sess, []), {})
+
+
+def test_latency_waits_for_ten_epochs_in_a_row_asleep():
+    stages = ra.AWAKE * 4 + ra.LIGHT * 3 + ra.AWAKE * 3 + ra.LIGHT * 12
+
+    assert summary_of(stages)["latency"] == 10 * 30
+
+
+def test_restless_periods_count_bursts_not_epochs():
+    def g(motion, breath=14.0):
+        return {"motion_count": motion, "breath": breath}
+    grid = [g(12), g(15), g(11), g(0), g(0), g(20), None, g(0, 2.0), g(0, 40.0), g(0, 16.0)]
+    s = summary_of(ra.LIGHT * 10, grid)
+
+    assert s["restless_periods"] == 2
+    assert s["average_breath"] == round((14.0 * 6 + 16.0) / 7, 1)  # 2 and 40 dropped
+
+
+def test_night_belongs_to_the_day_it_ends_and_ids_survive_small_shifts():
+    start = int(datetime(2026, 1, 1, 23, 0).timestamp() * 1000)
+    s = summary_of(ra.LIGHT * 240, start_ms=start)  # 2 h, ends 01:00
+
+    assert s["day"] == "2026-01-02"
+    # A re-decode that moves the start by a few minutes keeps the same id.
+    assert summary_of(ra.LIGHT * 240, start_ms=start + 5 * 60_000)["id"] == s["id"]
+    assert summary_of(ra.LIGHT * 240, start_ms=start + 60 * 60_000)["id"] != s["id"]
+
+
+def test_five_minute_stages_are_the_majority_of_ten_epochs():
+    stages = ra.AWAKE * 6 + ra.DEEP * 4 + ra.DEEP * 4 + ra.REM * 6
+
+    assert summary_of(stages)["stages_5min"] == ra.AWAKE + ra.REM
+
+
+def test_sessions_widen_to_the_rings_bedtime_window():
+    periods = [period(i, 60, 1.0, 0, 1) for i in range(60)]
+    last = periods[-1]["utc_ms"]
+    rt = 100_000
+    # The 0x76 frame arrives 30 s after the last period and puts bed from
+    # 10 min before the first period to 5 min after the last.
+    utc = last + 30_000
+    bed = {"type": 0x76, "utc_ms": utc, "ring_time": rt,
+           "data": {"start_ring_time": rt - (utc - (START - 600_000)) // 100,
+                    "end_ring_time": rt - (utc - (last + 300_000)) // 100}}
+    (sess,) = ra.detect_sessions(periods + [bed])
+
+    assert (sess["start_ms"], sess["end_ms"]) == (START - 600_000, last + 300_000)
+
+
+def test_detect_sessions_sorts_frames_first():
+    long_a = [period(i, 60, 1.0, 0, 1) for i in range(0, 60)]
+    long_b = [period(i, 60, 1.0, 0, 1) for i in range(400, 460)]
+    sessions = ra.detect_sessions(list(reversed(long_a + long_b)))
+
+    assert [(s["start_ms"] - START) // EPOCH_MS for s in sessions] == [0, 400]
+
+
+def test_baselines_use_only_the_days_before_inside_the_window():
+    b = {"2026-01-01": {"rhr": 1}, "2026-01-10": {"rhr": 10}, "2026-01-14": {"rhr": 14},
+         "2026-01-15": {"rhr": 15}, "2026-01-16": {"rhr": 16}, "2026-01-12": {"rhr": None}}
+
+    assert sorted(ra._trailing(b, "2026-01-15", "rhr")) == [1, 10, 14]
+    assert sorted(ra._trailing(b, "2026-01-15", "rhr", days=3)) == [14]
+
