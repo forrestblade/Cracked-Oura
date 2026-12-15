@@ -212,8 +212,14 @@ def run_ring_session() -> int:
         def drain(start_ds: int) -> int:
             count = 0
             with EVENTS_FILE.open("a") as f:
-                for tag, payload, raw in ring.drain_events(start_ds,
-                                                           on_batch=on_batch):
+                def batch_done(cursor: int):
+                    # Frames on disk before the cursor passes them: a run
+                    # killed here (deadline, crash) loses nothing.
+                    f.flush()
+                    on_batch(cursor)
+
+                for tag, payload, raw in ring.drain_events(
+                        start_ds, on_batch=batch_done):
                     f.write(json.dumps({"ts": time.time(), "tag": tag,
                                         "raw": raw.hex()}) + "\n")
                     count += 1

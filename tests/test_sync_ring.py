@@ -4,6 +4,7 @@ dongle or key is needed."""
 from __future__ import annotations
 
 import os
+import sys
 import time
 
 import pytest
@@ -264,3 +265,65 @@ def test_a_run_that_takes_the_lock_clears_an_old_skip(sr, monkeypatch):
     sr.SKIP_FILE.write_text('{"reason": "busy"}')
     assert sr.main() == 0
     assert sr.read_skip() is None
+
+
+# --- run_ring_session(): what a run killed mid-drain leaves behind ----------
+
+class FakeRing:
+    """Stands in for oura_ring.OuraRing: two batches of two frames each."""
+
+    def __call__(self, port):
+        return self
+
+    def open(self):
+        pass
+
+    def connect(self, **kw):
+        pass
+
+    def authenticate(self, key):
+        pass
+
+    def engage_data_plane(self):
+        pass
+
+    def battery(self):
+        return (80,)
+
+    def data_flush(self):
+        pass
+
+    def sync_time(self):
+        pass
+
+    def close(self):
+        pass
+
+    def drain_events(self, start_ds, on_batch=None):
+        for b in range(2):
+            for i in range(2):
+                yield 0x50, b"", bytes([b, i])
+            on_batch(100 * (b + 1))
+
+
+def test_drained_frames_are_on_disk_before_the_cursor_moves(sr, monkeypatch):
+    """The cursor is saved at each batch; a run killed right after (by the
+    deadline, a crash or Task Manager) must not have frames still sitting in
+    a write buffer, or the next run starts past events never written."""
+    import types
+    ring = FakeRing()
+    on_disk = []
+    save = sr.write_cursor
+
+    def write_cursor(cursor):
+        f = sr.EVENTS_FILE
+        on_disk.append(f.read_text().count("\n") if f.exists() else 0)
+        save(cursor)
+
+    monkeypatch.setattr(sr, "write_cursor", write_cursor)
+    fake = types.SimpleNamespace(OuraRing=ring, pick_port=lambda p: None,
+                                 load_key=lambda: b"k")
+    monkeypatch.setitem(sys.modules, "oura_ring", fake)
+    assert sr.run_ring_session() == 4
+    assert on_disk == [2, 4]
+    assert sr.read_cursor() == 200
