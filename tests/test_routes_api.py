@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import warnings
 from datetime import date, datetime
 
 import pytest
@@ -94,6 +95,18 @@ def test_dashboard_save_leaves_out_what_was_not_sent(monkeypatch):
         routes.DashboardConfigRequest(activeDashboardId="d2")))
     assert cfg.updates == [{"dashboard": {"activeDashboardId": "d2"}}]
 
+
+def test_dashboard_save_uses_no_deprecated_pydantic_call(monkeypatch):
+    """Pydantic 2 deprecates .dict() (removed in 3). With deprecation
+    warnings as errors, the old call fails the save with a 500."""
+    cfg = FakeConfig({})
+    monkeypatch.setattr(routes, "config_manager", cfg)
+    req = routes.DashboardConfigRequest(
+        dashboards=[{"id": "d1", "name": "Main", "widgets": [], "layout": []}])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        assert run(routes.save_dashboard_config(req)) == {"message": "Dashboard saved"}
+    assert cfg.updates[0]["dashboard"]["dashboards"][0]["id"] == "d1"
 
 # --- one day's data -------------------------------------------------------------------
 
