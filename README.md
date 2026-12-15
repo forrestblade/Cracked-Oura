@@ -454,13 +454,18 @@ picks the backend's Python. `npm run test:unit` runs the Vitest suite in
   `frontend/tests/fixtures/analyst-thoughts.json`.
 - `utils.test.ts`: which fields count as a day of samples (their date
   range is locked to the selected day) and which as one value a day.
+- `data-loads.test.ts`: the fetches behind the trend widgets and the
+  dashboard's day (merging paths by date, retrying the day while the
+  backend starts), and that an answer for a day or range the dashboard
+  has left is dropped.
 
 The chart helpers read dates in local time, so run the suite in another
 zone too, for example `TZ=Pacific/Auckland npm run test:unit`.
 
 Not covered: the live Bluetooth session (`oura_ring.py`, the connected loop
 of `ring_daemon.py`), the Windows helper scripts, and the React components
-themselves (the frontend unit tests cover plain TypeScript helpers only).
+themselves (the frontend unit tests cover plain TypeScript helpers only;
+the data hooks are thin wrappers around `src/lib/data-loads.ts`).
 
 CI (`.github/workflows/ci.yml`) runs all of the above: the frontend on
 Ubuntu with Node 22 (the unit tests in UTC, Los Angeles and Auckland

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 
 import { api } from '@/lib/api';
-import { historyStart } from '@/lib/date-range';
+import { loadDay, type ScoreHistory } from '@/lib/data-loads';
 import { useRefreshTick } from './useRefreshTick';
 
 // Contributor scores keyed by name, as Oura reports them.
@@ -21,9 +21,6 @@ interface DayDump {
     resilience?: unknown;
     [key: string]: unknown;
 }
-
-// /api/query rows for the heatmap history.
-type HistoryRow = { date: string; value: unknown };
 
 export interface DailyScore {
     score: number;
@@ -64,42 +61,15 @@ export interface ResilienceData {
 
 export const useOuraData = (date: string) => {
     const [data, setData] = useState<DayDump | null>(null);
-    const [history, setHistory] = useState<{ sleep: HistoryRow[], activity: HistoryRow[], readiness: HistoryRow[] }>({ sleep: [], activity: [], readiness: [] });
+    const [history, setHistory] = useState<ScoreHistory>({ sleep: [], activity: [], readiness: [] });
     const tick = useRefreshTick();
 
     useEffect(() => {
         if (!date) return;
-
-        // Fetch full daily dump with retry
-        let attempts = 0;
-        const maxAttempts = 10;
-
-        const fetchData = () => {
-            api.getDailyData(date)
-                .then(data => setData(data))
-                .catch(() => {
-                    attempts++;
-                    if (attempts < maxAttempts) {
-                        setTimeout(fetchData, 1000);
-                    }
-                });
-        };
-        fetchData();
-
-        // Fetch history for heatmaps (last 365 days)
-        const oneYearAgo = historyStart(date);
-        Promise.all([
-            api.getQuery('sleep.score', oneYearAgo, date),
-            api.getQuery('activity.score', oneYearAgo, date),
-            api.getQuery('readiness.score', oneYearAgo, date)
-        ]).then(([sleepData, activityData, readinessData]) => {
-            setHistory({
-                sleep: sleepData,
-                activity: activityData,
-                readiness: readinessData
-            });
-        }).catch(err => console.error("Error fetching history:", err));
-
+        return loadDay(date, api, {
+            day: (dump) => setData(dump as DayDump),
+            history: setHistory,
+        });
     }, [date, tick]);
 
 
