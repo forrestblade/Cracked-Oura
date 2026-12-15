@@ -437,6 +437,9 @@ picks the backend's Python. `npm run test:unit` runs the Vitest suite in
 - `date-range.test.ts`: which days a trend widget fetches for each
   date-range setting (local "today", rolling hour and minute windows
   across midnight, ranges anchored on the selected date).
+- `local-day.test.ts`: a dashboard left open on today moves to the new
+  day at local midnight (with fake timers, across each DST change in the
+  zone and after the Mac sleeps); a day picked by hand stays put.
 - `thoughts.test.ts`: the chat's SQL preview reads what the analyst
   sends and says which queries were refused or failed; it and the Python
   test share
