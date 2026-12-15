@@ -376,3 +376,18 @@ def test_deadline_firing_as_the_run_ends_changes_nothing(sr, monkeypatch):
     assert sr.main() == 0
     sr.deadline_hit()  # the timer thread lost the race with end_run()
     assert exits == [] and sr.read_status()["last_sync_ok"] is True
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs POSIX permissions and a non-root user")
+def test_unopenable_lock_file_fails_the_run_with_a_reason(sr, monkeypatch, capsys):
+    calls = session_results(monkeypatch, 1)
+    sr.LOCK_FILE.write_text("")
+    sr.LOCK_FILE.chmod(0o400)
+    assert sr.main() == 1
+    assert calls == []
+    skip = sr.read_skip()
+    assert skip["reason"] == "lock_error"
+    assert str(sr.LOCK_FILE) in skip["detail"]
+    assert "Permission denied" in skip["detail"]

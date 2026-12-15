@@ -80,18 +80,28 @@ def _daemon_alive() -> bool:
         return False
 
 
+def _probe_lock() -> tuple[bool, str | None]:
+    """(a run holds the sync lock, why the lock file cannot be opened).
+    A lock file the backend cannot open, a sync run cannot open either."""
+    try:
+        return lock_held(LOCK_FILE), None
+    except OSError as e:
+        return False, f"cannot open the sync lock {LOCK_FILE}: {e.strerror or e}"
+
+
 @ring_router.get("/api/ring/status")
 def ring_status():
     """Current ring link state for the UI indicator."""
     st = _read_status()
-    lock_active = lock_held(LOCK_FILE)
+    lock_active, lock_error = _probe_lock()
     if st.get("state") == "syncing" and not lock_active:
         # A run writes its last status before it lets go of the lock, so
         # read again: one that just finished now says idle.
         st = _read_status()
     # state=syncing with nobody holding the lock: the run died before it
     # could write its result (killed, or a crash the run could not catch).
-    killed = st.get("state") == "syncing" and not lock_active
+    killed = (st.get("state") == "syncing" and not lock_active
+              and lock_error is None)
 
     heartbeat_fresh = False
     if st.get("updated_at"):
@@ -104,6 +114,9 @@ def ring_status():
             pass
 
     live = st.get("state") == "live" and _daemon_alive()
+    # One-shot syncs cannot run while the lock file cannot be opened; the
+    # live daemon does not use it.
+    lock_broken = lock_error is not None and not live
     live_connected = (
         live and heartbeat_fresh and st.get("phase") in ("live", "ingesting")
     )
@@ -134,7 +147,7 @@ def ring_status():
         except ValueError:
             pass
 
-    if wedged or killed:
+    if wedged or killed or lock_broken:
         indicator = "error"
     elif live_connected:
         indicator = "ok"  # persistent link up, data flowing
@@ -165,6 +178,8 @@ def ring_status():
         "last_error": (
             "sync process wedged (no heartbeat)"
             if wedged
+            else lock_error
+            if lock_broken
             else "the last sync stopped without finishing (killed or "
             f"crashed) in phase {st.get('phase') or 'unknown'}"
             if killed
@@ -187,7 +202,10 @@ def ring_sync():
         if st.get("connected"):
             return {"message": "Ring is live — already syncing automatically."}
         return {"message": "Ring is napping — dock it ~5 s to sync now."}
-    if lock_held(LOCK_FILE):
+    held, lock_error = _probe_lock()
+    if lock_error is not None:
+        raise HTTPException(status_code=503, detail=lock_error)
+    if held:
         raise HTTPException(status_code=409, detail="sync already running")
     try:
         # A statement-level platform check lets type checkers skip the

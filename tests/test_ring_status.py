@@ -214,3 +214,40 @@ def test_sync_output_and_errors_land_in_sync_log(rl):
     assert text.startswith("earlier run\n")
     assert "[sync] cycle 1/2 failed" in text
     assert "Traceback: RuntimeError: SD_RPC" in text
+
+
+# --- a lock file the backend cannot open ---------------------------------------
+
+unwritable = pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs POSIX permissions and a non-root user")
+
+
+def read_only_lock(rl):
+    f = rl / ".sync.flock"
+    f.write_text("")
+    f.chmod(0o400)
+    return f
+
+
+@unwritable
+def test_unopenable_lock_file_is_reported_not_a_500(rl):
+    f = read_only_lock(rl)
+    status(rl, state="idle", last_sync_ok=True, last_sync_time=ago(minutes=5),
+           updated_at=ago(minutes=5))
+    r = ring.ring_status()
+    assert r["indicator"] == "error" and r["syncing"] is False
+    assert r["last_error"].startswith(f"cannot open the sync lock {f}")
+    assert "Permission denied" in r["last_error"]
+
+
+@unwritable
+def test_sync_now_with_unopenable_lock_file_says_why(rl, monkeypatch):
+    f = read_only_lock(rl)
+    (rl / "sync_ring.py").write_text("")
+    spawned = []
+    monkeypatch.setattr(ring.subprocess, "Popen", lambda *a, **k: spawned.append(a))
+    with pytest.raises(HTTPException) as e:
+        ring.ring_sync()
+    assert e.value.status_code == 503
+    assert str(f) in e.value.detail and spawned == []

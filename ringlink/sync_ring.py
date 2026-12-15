@@ -290,14 +290,23 @@ DEADLINE_EXIT_CODE = 124  # what coreutils `timeout` uses
 _held: int | None = None
 
 
+class LockError(OSError):
+    """The lock file could not be opened or locked (not: someone holds it)."""
+
+
 def take_lock() -> bool:
     """Take the one-shot sync lock for this run. False (with the skip
-    recorded) when another run holds it."""
+    recorded) when another run holds it; LockError when the lock file
+    cannot be used at all."""
     global _held
     for attempt in range(LOCK_TRIES):
         if attempt:
             time.sleep(LOCK_WAIT_S)
-        fd = try_lock(LOCK_FILE)
+        try:
+            fd = try_lock(LOCK_FILE)
+        except OSError as e:
+            raise LockError(f"cannot open the sync lock {LOCK_FILE}: "
+                            f"{e.strerror or e}") from e
         if fd is not None:
             _held = fd
             return True
@@ -358,8 +367,12 @@ def main():
     if daemon_alive():
         print("ring daemon is running — one-shot sync skipped")
         return 0
-    if not take_lock():
-        return 0
+    try:
+        if not take_lock():
+            return 0
+    except LockError as e:
+        record_skip("lock_error", str(e))
+        return 1
     clear_skip()  # a skip reported before this run is no longer news
     global _run_over
     _run_over = False
