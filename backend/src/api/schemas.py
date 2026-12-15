@@ -1,6 +1,6 @@
 from typing import List, Optional, Dict, Any
 from datetime import date, datetime
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 # --- Daily Summaries ---
 
@@ -20,8 +20,7 @@ class SleepResponse(BaseModel):
     average_spo2: Optional[float] = None
     breathing_disturbance_index: Optional[float] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ActivityResponse(BaseModel):
@@ -52,8 +51,7 @@ class ActivityResponse(BaseModel):
     target_calories: Optional[int] = None
     target_meters: Optional[int] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ReadinessResponse(BaseModel):
@@ -68,8 +66,7 @@ class ReadinessResponse(BaseModel):
     recovery_high: Optional[int] = None
     day_summary: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ResilienceResponse(BaseModel):
@@ -79,16 +76,14 @@ class ResilienceResponse(BaseModel):
     daytime_recovery: Optional[float] = None
     stress: Optional[float] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CardiovascularAgeResponse(BaseModel):
     day: date
     vascular_age: Optional[int] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # --- Sessions ---
@@ -132,8 +127,7 @@ class SleepSessionResponse(BaseModel):
     sleep_score_delta: Optional[int] = None
     time_in_bed: Optional[int] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class WorkoutResponse(BaseModel):
@@ -148,8 +142,7 @@ class WorkoutResponse(BaseModel):
     label: Optional[str] = None
     source: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class MeditationResponse(BaseModel):
@@ -160,8 +153,7 @@ class MeditationResponse(BaseModel):
     type: Optional[str] = None
     mood: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # --- Time Series ---
@@ -172,16 +164,14 @@ class HeartRateResponse(BaseModel):
     bpm: int
     source: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class TemperatureResponse(BaseModel):
     timestamp: datetime
     skin_temp: Optional[float] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class RingBatteryResponse(BaseModel):
@@ -190,8 +180,7 @@ class RingBatteryResponse(BaseModel):
     charging: bool
     in_charger: bool
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # --- Metadata ---
@@ -204,8 +193,7 @@ class RingConfigurationResponse(BaseModel):
     color: Optional[str] = None
     hardware_type: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class TagResponse(BaseModel):
@@ -215,8 +203,7 @@ class TagResponse(BaseModel):
     tag_type_code: Optional[str] = None
     comment: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # --- Comprehensive Day Data ---

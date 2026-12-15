@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
+import sys
 import warnings
 from datetime import date, datetime
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -107,6 +110,17 @@ def test_dashboard_save_uses_no_deprecated_pydantic_call(monkeypatch):
         warnings.simplefilter("error", DeprecationWarning)
         assert run(routes.save_dashboard_config(req)) == {"message": "Dashboard saved"}
     assert cfg.updates[0]["dashboard"]["dashboards"][0]["id"] == "d1"
+
+def test_response_schemas_load_without_deprecation_warnings():
+    """Pydantic 2 deprecates the class-based Config (removed in 3); the
+    schemas use model_config. A fresh interpreter imports them with
+    deprecation warnings as errors."""
+    root = Path(__file__).resolve().parent.parent
+    done = subprocess.run(
+        [sys.executable, "-W", "error::DeprecationWarning", "-c",
+         "import backend.src.api.schemas"],
+        cwd=root, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
 
 # --- one day's data -------------------------------------------------------------------
 
