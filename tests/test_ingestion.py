@@ -2,8 +2,12 @@
 write Oura export files into SQLite. Uses an in-memory database."""
 from __future__ import annotations
 
+import inspect
+import re
+import sqlite3
 import zipfile
 from datetime import date, datetime
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -276,12 +280,33 @@ def test_parse_zip_rejects_a_non_zip(session, tmp_path, caplog):
     assert "Invalid ZIP" in caplog.text
 
 
-def test_batch_upsert_splits_large_inputs(session):
+def test_batch_upsert_splits_large_inputs(session, monkeypatch):
+    # Small batches show the split; the next test checks that the real
+    # batch size fits SQLite (2,500 real rows took over a second and passed
+    # just the same without any split).
     b = IngestionBase(session)
-    data = [models.HeartRate(timestamp=datetime(2026, 1, 1, 0, i // 60, i % 60),
-                             bpm=60, source="") for i in range(2500)]
-    b._batch_upsert(models.HeartRate, data, ["timestamp"], batch_size=1000)
-    assert len(rows(session, models.HeartRate)) == 2500
+    sizes = []
+    upsert = b._upsert
+    monkeypatch.setattr(b, "_upsert", lambda m, d, i: (sizes.append(len(d)), upsert(m, d, i)))
+    data = [models.HeartRate(timestamp=datetime(2026, 1, 1, 0, 0, i),
+                             bpm=60, source="") for i in range(25)]
+    b._batch_upsert(models.HeartRate, data, ["timestamp"], batch_size=10)
+    assert sizes == [10, 10, 5]
+    assert len(rows(session, models.HeartRate)) == 25
+
+
+def test_default_batch_fits_sqlite_variable_limit():
+    # One multi-row INSERT binds a variable per column per row; past
+    # SQLite's limit the whole import fails ("too many SQL variables").
+    batch = inspect.signature(IngestionBase._batch_upsert).parameters["batch_size"].default
+    limit = sqlite3.connect(":memory:").getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+    # Every model the backend hands to _batch_upsert.
+    src = Path(__file__).resolve().parents[1] / "backend" / "src"
+    names = {n for f in src.rglob("*.py")
+             for n in re.findall(r"self\._batch_upsert\((\w+),", f.read_text())}
+    assert names >= {"HeartRate", "Temperature", "RingBattery"}
+    for model in (getattr(models, n) for n in sorted(names)):
+        assert len(model.__table__.columns) * batch <= limit, model.__tablename__
 
 
 def test_rows_without_a_timestamp_are_skipped_not_fatal(session, tmp_path):
