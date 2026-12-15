@@ -327,6 +327,21 @@ def test_a_night_not_a_whole_number_of_epochs_gets_no_extra_bucket(kind):
     assert vitals["lowest_hr_min_from_end"] == 15
 
 
+@pytest.mark.parametrize("length_ms", [30 * 60_000, 30 * 60_000 - 10_000])
+def test_an_ibi_record_at_the_session_end_is_left_out(length_ms):
+    """A session is [start, end). The whole 30-minute night puts end on a
+    bucket edge (with <= end that record indexed past the last bucket);
+    the night 10 s short rounds up to 60 epochs, so end falls inside the
+    last bucket and only the < keeps the record out."""
+    sess = {"start_ms": START, "end_ms": START + length_ms, "periods": []}
+    slow = [1000] * 6                                   # 60 bpm
+    vitals = ra.session_vitals(sess, [ibi_record(START + 27 * 60_000, IBIS),
+                                      ibi_record(sess["end_ms"], slow)])
+
+    assert vitals["hr_items"] == [None] * 5 + [74.2]
+    assert vitals["lowest_heart_rate"] == 74
+
+
 def test_detect_sessions_sorts_frames_first():
     long_a = [period(i, 60, 1.0, 0, 1) for i in range(0, 60)]
     long_b = [period(i, 60, 1.0, 0, 1) for i in range(400, 460)]
