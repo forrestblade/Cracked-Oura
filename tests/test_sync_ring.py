@@ -165,7 +165,7 @@ def test_wedged_dongle_reset_grants_one_more_cycle(sr, monkeypatch):
 def test_ingest_exit_is_recorded_and_reraised(sr, monkeypatch):
     session_results(monkeypatch, 1)
 
-    def boom():
+    def boom(**kwargs):
         raise SystemExit("ingest failed (exit 2)")
 
     monkeypatch.setattr(decode_events, "cmd_ingest", boom)
@@ -361,6 +361,8 @@ def test_deadline_is_called_off_when_the_run_ends(sr, monkeypatch):
     exits = []
     monkeypatch.setattr(sr.os, "_exit", exits.append)
     monkeypatch.setattr(sr, "RUN_DEADLINE_S", 0.05)
+    # a 50 ms deadline leaves no time to ingest; this test is about the timer
+    monkeypatch.setattr(sr, "ingest_timeout", lambda limit: limit)
     assert sr.main() == 0
     threading.Event().wait(0.3)  # time.sleep is stubbed by the fixture
     assert exits == []
@@ -376,6 +378,54 @@ def test_deadline_firing_as_the_run_ends_changes_nothing(sr, monkeypatch):
     assert sr.main() == 0
     sr.deadline_hit()  # the timer thread lost the race with end_run()
     assert exits == [] and sr.read_status()["last_sync_ok"] is True
+
+
+def run_with_clock(sr, monkeypatch, minutes_in_session):
+    """main() with a fake monotonic clock that the ring session moves on by
+    `minutes_in_session`; returns the timeouts cmd_ingest was given."""
+    clock = [1000.0]
+    monkeypatch.setattr(sr.time, "monotonic", lambda: clock[0])
+
+    def session():
+        clock[0] += minutes_in_session * 60
+        return 4
+
+    monkeypatch.setattr(sr, "run_ring_session", session)
+    timeouts = []
+    monkeypatch.setattr(decode_events, "cmd_ingest",
+                        lambda timeout=None: timeouts.append(timeout))
+    return timeouts
+
+
+def test_ingest_gets_its_full_timeout_early_in_the_run(sr, monkeypatch):
+    timeouts = run_with_clock(sr, monkeypatch, 2)
+    assert sr.main() == 0
+    assert timeouts == [decode_events.INGEST_TIMEOUT_S]
+    assert decode_events.INGEST_TIMEOUT_S < sr.RUN_DEADLINE_S
+
+
+def test_ingest_late_in_the_run_is_cut_off_before_the_deadline(sr, monkeypatch):
+    timeouts = run_with_clock(sr, monkeypatch, 25)
+    assert sr.main() == 0
+    # 30 min deadline, 25 min gone, 30 s margin
+    assert timeouts == [5 * 60 - sr.INGEST_MARGIN_S]
+    assert sr._deadline_at is None  # cleared when the run ends
+
+
+def test_no_ingest_is_started_when_the_deadline_is_too_close(sr, monkeypatch):
+    timeouts = run_with_clock(sr, monkeypatch, 29.5)
+    with pytest.raises(SystemExit):
+        sr.main()
+    assert timeouts == []
+    st = sr.read_status()
+    assert st["last_sync_ok"] is False
+    assert st["last_error"].startswith("no time left before the run deadline")
+    assert not lock_held(sr.LOCK_FILE)
+
+
+def test_ingest_timeout_outside_a_run_is_the_limit(sr):
+    assert sr._deadline_at is None
+    assert sr.ingest_timeout(123.0) == 123.0
 
 
 @pytest.mark.skipif(

@@ -284,6 +284,14 @@ LOCK_WAIT_S = 0.1
 # HEARTBEAT_STALE_S (4 min) in backend/src/api/ring.py.
 RUN_DEADLINE_S = 30 * 60
 DEADLINE_EXIT_CODE = 124  # what coreutils `timeout` uses
+# The ingest child must be gone before the deadline fires: os._exit ends
+# this process but not its children, so a stuck ingest would outlive the
+# run and keep the database busy. Its timeout is what is left of the run
+# deadline less this margin (for run() to kill and reap the child, then
+# report), never more than decode_events.INGEST_TIMEOUT_S.
+INGEST_MARGIN_S = 30
+# Monotonic time at which this run's deadline fires (set by start_deadline).
+_deadline_at: float | None = None
 
 # The descriptor holding this run's lock; the OS drops the lock when the
 # process exits, crash or kill included.
@@ -348,6 +356,8 @@ def deadline_hit() -> None:
 
 
 def start_deadline() -> threading.Timer:
+    global _deadline_at
+    _deadline_at = time.monotonic() + RUN_DEADLINE_S
     timer = threading.Timer(RUN_DEADLINE_S, deadline_hit)
     timer.daemon = True
     timer.start()
@@ -355,10 +365,24 @@ def start_deadline() -> threading.Timer:
 
 
 def end_run(watchdog: threading.Timer) -> None:
-    global _run_over
+    global _run_over, _deadline_at
     watchdog.cancel()
+    _deadline_at = None
     with _status_lock:
         _run_over = True
+
+
+def ingest_timeout(limit: float) -> float:
+    """Seconds the ingest child may run: at most `limit`, and short enough
+    that it is killed INGEST_MARGIN_S before the run deadline. SystemExit
+    when that leaves no time: a child started then would outlive the run."""
+    if _deadline_at is None:
+        return limit
+    left = _deadline_at - time.monotonic() - INGEST_MARGIN_S
+    if left < 1:
+        sys.exit("no time left before the run deadline to ingest; "
+                 "the next sync ingests these frames")
+    return min(limit, left)
 
 
 def main():
@@ -423,7 +447,8 @@ def main():
         write_status("syncing", phase="ingesting", frames_drained=n)
         decode_events.cmd_decode(EVENTS_FILE, decode_events.DECODED_FILE)
         decode_events.cmd_export(EVENTS_FILE, min_temp_c=20.0)
-        decode_events.cmd_ingest()
+        decode_events.cmd_ingest(
+            timeout=ingest_timeout(decode_events.INGEST_TIMEOUT_S))
 
         write_status("idle", phase=None, connected=False,
                      last_sync_ok=True, last_sync_time=now_iso(),
