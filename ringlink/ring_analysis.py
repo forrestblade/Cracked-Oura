@@ -142,7 +142,9 @@ def detect_sessions(records: list[dict]) -> list[dict]:
     out = []
     for sess in sessions:
         start = sess[0]["utc_ms"]
-        end = sess[-1]["utc_ms"]
+        # A frame stands for the epoch that starts at its time, so the
+        # session ends one epoch after the last frame, not at it.
+        end = sess[-1]["utc_ms"] + EPOCH_S * 1000
         if end - start < MIN_SESSION_S * 1000:
             continue
         for w0, w1 in windows:  # widen to the ring's own window when overlapping

@@ -254,6 +254,24 @@ def test_sessions_widen_to_the_rings_bedtime_window():
     assert (sess["start_ms"], sess["end_ms"]) == (START - 600_000, last + 300_000)
 
 
+def test_every_sleep_period_frame_of_a_night_is_staged():
+    """A 0x6a frame stands for the 30 s epoch that starts at its time, so N
+    frames span N epochs. The session used to end at the last frame's
+    time, which left N-1 epochs and dropped the last frame of each night."""
+    periods = ([period(i, 60, 1.0, 0, 1) for i in range(59)]
+               + [period(59, 72, 1.0, 30, 0)])
+    (sess,) = ra.detect_sessions(periods)
+    staging = ra.stage_session(sess)
+    s = ra.summarize_session(sess, staging, ra.session_vitals(sess, []), {})
+
+    assert len(staging["grid"]) == 60
+    assert staging["grid"][-1] is periods[-1]["data"]
+    assert staging["movement_30s"][-1] == "4"
+    assert s["time_in_bed"] == 60 * 30
+    assert s["bedtime_end"] == datetime.fromtimestamp(
+        (START + 60 * EPOCH_MS) / 1000)
+
+
 def test_detect_sessions_sorts_frames_first():
     long_a = [period(i, 60, 1.0, 0, 1) for i in range(0, 60)]
     long_b = [period(i, 60, 1.0, 0, 1) for i in range(400, 460)]

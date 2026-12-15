@@ -117,7 +117,7 @@ def test_backend_parser_ingests_the_export(exported):
         assert s.average_hrv == 45
         assert {x["value"] for x in s.hrv_data} - {None} == {45}
         epochs = s.time_in_bed // 30
-        assert epochs >= EPOCHS - 1
+        assert epochs == EPOCHS  # one per 0x6a frame
         assert len(s.sleep_phase_30_sec) == epochs
         assert len(s.sleep_phase_5_min) == -(-epochs // 10)
         day = session.scalars(select(models.Sleep)).one()
