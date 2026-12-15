@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import json
 import statistics as st
-import uuid
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -318,7 +317,6 @@ def summarize_session(sess: dict, staging: dict, vitals: dict,
 def sleep_score(s: dict, profile: dict, baselines: dict) -> tuple[int, dict]:
     need_h = profile.get("sleep_need_h", 8.0)
     total_h = s["total_sleep_duration"] / 3600
-    tib_h = s["time_in_bed"] / 3600
     deep_pct = 100 * s["deep_sleep_duration"] / max(1, s["total_sleep_duration"])
     rem_pct = 100 * s["rem_sleep_duration"] / max(1, s["total_sleep_duration"])
     awake_frac = s["awake_time"] / max(1, s["time_in_bed"])

@@ -406,7 +406,7 @@ the repo root:
 # Backend and ring link (Python 3.13; dev requirements add mypy and its stubs)
 backend/venv/bin/python -m pip install -r backend/requirements-dev.txt
 backend/venv/bin/python -m pytest -q
-backend/venv/bin/python -m flake8 --select=F backend/src tests
+backend/venv/bin/python -m flake8 --select=F --extend-exclude ringlink/openring backend/src ringlink tests
 backend/venv/bin/python -m mypy
 
 # Frontend

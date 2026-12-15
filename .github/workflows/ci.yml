@@ -65,8 +65,9 @@ jobs:
             backend/requirements.txt
             backend/requirements-dev.txt
       - run: pip install -r backend/requirements-dev.txt
-      - name: Lint backend and tests (unused imports, undefined names)
-        run: python -m flake8 --select=F backend/src tests
+      - name: Lint backend, ring link and tests (unused imports, undefined names)
+        # ringlink/openring is vendored from upstream as is.
+        run: python -m flake8 --select=F --extend-exclude ringlink/openring backend/src ringlink tests
       - name: Type-check backend and ring link (mypy.ini)
         run: python -m mypy
       - name: Tests (sync, parsing, ingestion, API)
