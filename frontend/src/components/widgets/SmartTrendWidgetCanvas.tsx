@@ -6,7 +6,8 @@ import { TableWidget } from './TableWidget';
 import type { WidgetInstance } from '@/types';
 
 import { isIntradayKey } from "@/lib/utils";
-import { isSubDayWindow as isSubDayRange, resolveDateRange } from '@/lib/date-range';
+import { isSubDayWindow as isSubDayRange, rangeNow, resolveDateRange } from '@/lib/date-range';
+import { useLocalDay } from '@/hooks/useLocalDay';
 import { aggregateDailySeries, normalizeTimeSeriesData, pickAutoAggregationInterval } from '@/lib/data-processing';
 
 interface SmartTrendWidgetCanvasProps {
@@ -30,15 +31,19 @@ export function SmartTrendWidgetCanvas({ widget, date, chartType = 'area' }: Sma
         return () => clearInterval(id);
     }, [isSubDayWindow]);
 
+    // Local day, updated at midnight: "last N days" ranges end on today, and
+    // a user sitting on a picked day sees no other change at midnight.
+    const today = useLocalDay();
+
     // Calculate date range based on config. Sub-day windows use the minute
-    // tick as "now"; other ranges read the clock when their inputs change.
+    // tick as "now"; other ranges use the local day (see rangeNow).
     const { startDate, endDate, windowStart, windowEnd } = useMemo(() => resolveDateRange({
         dateRange: dr,
         date,
         dataKey: widget.config.dataKey,
         chartType,
-        now: isSubDayWindow ? new Date(nowTick) : new Date(),
-    }), [dr, date, widget.config.dataKey, nowTick, chartType, isSubDayWindow]);
+        now: rangeNow(dr, nowTick, today),
+    }), [dr, date, widget.config.dataKey, nowTick, chartType, today]);
 
     // Determine keys to fetch
     const keysToFetch = useMemo(() => {
