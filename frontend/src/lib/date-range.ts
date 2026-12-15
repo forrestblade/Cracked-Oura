@@ -28,6 +28,17 @@ export function isSubDayWindow(dr?: DateRange): boolean {
 }
 
 /**
+ * The "now" a trend widget hands resolveDateRange. Sub-day windows get the
+ * exact time `nowMs`; every other range depends only on the local day, so it
+ * gets the start of `today` ('yyyy-MM-dd'), which the widget updates at local
+ * midnight. That way the range moves when the day does, even for a user who
+ * sits on a picked day and so sees no other change at midnight.
+ */
+export function rangeNow(dateRange: DateRange | undefined, nowMs: number, today: string): Date {
+    return isSubDayWindow(dateRange) ? new Date(nowMs) : parseISO(today);
+}
+
+/**
  * Turns a widget's date-range setting into the day bounds to fetch (and,
  * for sub-day windows, the exact window to trim to).
  */
