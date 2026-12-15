@@ -131,7 +131,9 @@ class OuraRing(BLEDriverObserver, BLEAdapterObserver):
         self.adapter.driver.open()
         gatt_cfg = BLEConfigConnGatt()
         gatt_cfg.att_mtu = self.adapter.default_mtu
-        gatt_cfg.tag = CFG_TAG
+        # pc-ble-driver-py reads conn_cfg_tag (default 1); the connect in
+        # on_gap_evt_adv_report passes the same CFG_TAG.
+        gatt_cfg.conn_cfg_tag = CFG_TAG
         self.adapter.driver.ble_cfg_set(BLEConfig.conn_gatt, gatt_cfg)
         self.adapter.driver.ble_enable()
         self.adapter.driver.ble_vs_uuid_add(OURA_BASE)
