@@ -325,8 +325,8 @@ def import_history(tmp_path, limit, filename, n, prefix):
 def test_years_of_activity_go_in(tmp_path):
     """Activity has 26 columns, so one multi-row INSERT of more than 1,260
     days passes SQLite's default cap and fails with "too many SQL variables".
-    (Built here as rows, not a CSV: the processor's per-row date parsing
-    would make this test take several seconds.)"""
+    (Built here as rows, not a CSV: when dates were parsed per row, the
+    processor made this test take several seconds.)"""
     n = 1300
     assert n * len(models.Activity.__table__.columns) > SQLITE_DEFAULT_VARIABLE_LIMIT
     start = date(2015, 1, 1)
@@ -341,8 +341,9 @@ def test_years_of_activity_go_in(tmp_path):
 
 
 # The other models that went in as one INSERT. A real history past the
-# 32,766 cap (1,057 sleep sessions; 3,641 days of Sleep or Readiness) takes
-# 5 to 15 s through the processors, so these lower the cap to the old
+# 32,766 cap (1,057 sleep sessions; 3,641 days of Sleep or Readiness) took
+# 5 to 15 s through the processors with per-row date parsing (3,700 days
+# of Sleep: 1.2 s since), so these lower the cap to the old
 # default of 999 and import just past it.
 @pytest.mark.parametrize("name, filename", [
     ("SleepSession", "sleepmodel.csv"),

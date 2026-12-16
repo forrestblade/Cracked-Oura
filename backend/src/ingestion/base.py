@@ -2,6 +2,7 @@ import pandas as pd
 import json
 import uuid
 import os
+import re
 import logging
 from datetime import datetime, date
 from typing import List, Any, Type, Optional
@@ -12,6 +13,9 @@ from backend.src.models import Base
 # Configure Logger
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("IngestionBase")
+
+# The UTC offset at the end of an ISO 8601 time (after the T or space).
+_OFFSET = re.compile(r"[T ].*?(Z|[+-]\d{2}:?\d{2})$")
 
 
 class IngestionBase:
@@ -214,6 +218,64 @@ class IngestionBase:
             return pd.to_datetime(val).date()
         except Exception:
             return None
+
+    # Column versions of _parse_date and _parse_datetime. pd.to_datetime per
+    # value costs up to a millisecond (with format guessing), so a long
+    # history took seconds per file. These parse the common forms a
+    # column at a time and hand anything that does not parse to the
+    # per-value parser, so every result is the one it would give.
+
+    def _date_values(self, df: pd.DataFrame, col: str) -> List[Optional[date]]:
+        """_parse_date of each value of df[col], in row order."""
+        if col not in df.columns:
+            return [None] * len(df)
+        values = df[col].tolist()
+        text = pd.Series(
+            [v.replace('"', "") if isinstance(v, str) else None for v in values],
+            dtype=object,
+        )
+        parsed = pd.to_datetime(text, format="%Y-%m-%d", errors="coerce")
+        return [
+            self._parse_date(v) if pd.isna(ts) else ts.date()
+            for v, ts in zip(values, parsed)
+        ]
+
+    def _datetime_values(
+        self, df: pd.DataFrame, col: str
+    ) -> List[Optional[datetime]]:
+        """_parse_datetime of each value of df[col], in row order. Values are
+        parsed in groups that share a UTC offset: one call over a column
+        that spans a DST change raises on the mixed offsets."""
+        if col not in df.columns:
+            return [None] * len(df)
+        values = df[col].tolist()
+        out: List[Optional[datetime]] = [None] * len(values)
+        groups: dict = {}
+        rest = []
+        for i, v in enumerate(values):
+            if isinstance(v, str) and v.replace('"', ""):
+                text = v.replace('"', "")
+                m = _OFFSET.search(text)
+                groups.setdefault(m.group(1) if m else "", []).append((i, text))
+            else:
+                rest.append(i)
+        for members in groups.values():
+            texts = pd.Series([t for _, t in members], dtype=object)
+            parsed: List[Any]
+            try:
+                parsed = list(
+                    pd.to_datetime(texts, format="ISO8601", errors="coerce")
+                )
+            except Exception:
+                parsed = [pd.NaT] * len(members)
+            for (i, _), ts in zip(members, parsed):
+                if pd.isna(ts):
+                    rest.append(i)
+                else:
+                    out[i] = ts.to_pydatetime()
+        for i in rest:
+            out[i] = self._parse_datetime(values[i])
+        return out
 
     def _parse_float(self, val):
         if val is None or val == "":

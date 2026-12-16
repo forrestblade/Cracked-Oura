@@ -13,8 +13,8 @@ class ReadinessProcessor(IngestionBase):
             df = df.drop_duplicates(subset=["day"], keep="last")
 
         records = []
-        for _, row in df.iterrows():
-            day_val = self._parse_date(row.get("day"))
+        days = self._date_values(df, "day")
+        for (_, row), day_val in zip(df.iterrows(), days):
             if not day_val:
                 continue
 
@@ -42,9 +42,9 @@ class ReadinessProcessor(IngestionBase):
 
     def process_resilience(self, df: pd.DataFrame):
         records = []
-        for _, row in df.iterrows():
+        days = self._date_values(df, "day")
+        for (_, row), day_val in zip(df.iterrows(), days):
             try:
-                day_val = self._parse_date(row.get("day"))
                 if not day_val:
                     continue
 

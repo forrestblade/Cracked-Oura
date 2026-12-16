@@ -15,12 +15,11 @@ class ActivityProcessor(IngestionBase):
             df = df.drop_duplicates(subset=["day"], keep="last")
 
         records = []
-        for index, row in df.iterrows():
-            day_val = self._parse_date(row.get("day"))
-
+        days = self._date_values(df, "day")
+        stamps = self._datetime_values(df, "timestamp")
+        for (index, row), day_val, ts in zip(df.iterrows(), days, stamps):
             # Fallback for when day might be missing but timestamp exists
             if not day_val and row.get("timestamp"):
-                ts = self._parse_datetime(row.get("timestamp"))
                 if ts:
                     day_val = ts.date()
 
@@ -91,13 +90,18 @@ class ActivityProcessor(IngestionBase):
             return
 
         records = []
-        for _, row in df.iterrows():
+        for (_, row), day, start, end in zip(
+            df.iterrows(),
+            self._date_values(df, "day"),
+            self._datetime_values(df, "start_datetime"),
+            self._datetime_values(df, "end_datetime"),
+        ):
             try:
                 workout = Workout(
                     id=self._row_id(row),
-                    day=self._parse_date(row.get("day")),
-                    start_time=self._parse_datetime(row.get("start_datetime")),
-                    end_time=self._parse_datetime(row.get("end_datetime")),
+                    day=day,
+                    start_time=start,
+                    end_time=end,
                     activity=row.get("activity"),
                     calories=self._parse_float(row.get("calories")),
                     distance=self._parse_float(row.get("distance")),
@@ -118,13 +122,18 @@ class ActivityProcessor(IngestionBase):
             return
 
         records = []
-        for _, row in df.iterrows():
+        for (_, row), day, start, end in zip(
+            df.iterrows(),
+            self._date_values(df, "day"),
+            self._datetime_values(df, "start_datetime"),
+            self._datetime_values(df, "end_datetime"),
+        ):
             try:
                 session = Meditation(
                     id=self._row_id(row),
-                    day=self._parse_date(row.get("day")),
-                    start_time=self._parse_datetime(row.get("start_datetime")),
-                    end_time=self._parse_datetime(row.get("end_datetime")),
+                    day=day,
+                    start_time=start,
+                    end_time=end,
                     type=row.get("type"),
                     mood=row.get("mood"),
                 )
@@ -139,10 +148,12 @@ class ActivityProcessor(IngestionBase):
         """Merges daytime stress data into the Activity table."""
         logger.info(f"Merging {len(df)} stress records into Activity...")
 
-        # Parse each value on its own: converting the column at once raised on
-        # mixed UTC offsets (a file spanning a DST change) and on one bad value.
+        # Not pd.to_datetime on the column: it raised on mixed UTC offsets (a
+        # file spanning a DST change) and on one bad value.
         df = df.copy()
-        df["timestamp"] = df["timestamp"].map(self._parse_datetime)
+        df["timestamp"] = pd.Series(
+            self._datetime_values(df, "timestamp"), index=df.index, dtype=object
+        )
         df = df[df["timestamp"].notna()]
         if df.empty:
             return

@@ -10,8 +10,8 @@ logger = logging.getLogger("SleepProcessor")
 class SleepProcessor(IngestionBase):
     def process_sleep(self, df: pd.DataFrame):
         records = []
-        for _, row in df.iterrows():
-            day_val = self._parse_date(row.get("day"))
+        days = self._date_values(df, "day")
+        for (_, row), day_val in zip(df.iterrows(), days):
             if not day_val:
                 continue
 
@@ -55,14 +55,17 @@ class SleepProcessor(IngestionBase):
             return
 
         records = []
-        for _, row in df.iterrows():
+        days = self._date_values(df, "day")
+        starts = self._datetime_values(df, "bedtime_start")
+        ends = self._datetime_values(df, "bedtime_end")
+        for (_, row), day_val, bedtime_start, bedtime_end in zip(
+            df.iterrows(), days, starts, ends
+        ):
             if pd.isna(row.get("day")):
                 continue
 
             try:
-                bedtime_start = self._parse_datetime(row.get("bedtime_start"))
                 if not bedtime_start:
-                    day_val = self._parse_date(row.get("day"))
                     if day_val:
                         bedtime_start = datetime.combine(day_val, datetime.min.time())
 
@@ -71,9 +74,9 @@ class SleepProcessor(IngestionBase):
 
                 sleep = SleepSession(
                     id=self._row_id(row),
-                    day=self._parse_date(row.get("day")),
+                    day=day_val,
                     start_time=bedtime_start,
-                    end_time=self._parse_datetime(row.get("bedtime_end")),
+                    end_time=bedtime_end,
                     type=row.get("type"),
                     efficiency=self._parse_int(row.get("efficiency")),
                     latency=self._parse_int(row.get("latency")),
@@ -100,7 +103,7 @@ class SleepProcessor(IngestionBase):
                     ),
                     # Detailed fields
                     average_breath=self._parse_float(row.get("average_breath")),
-                    bedtime_end=self._parse_datetime(row.get("bedtime_end")),
+                    bedtime_end=bedtime_end,
                     bedtime_start=bedtime_start,
                     lowest_heart_rate=self._parse_int(row.get("lowest_heart_rate")),
                     low_battery_alert=(

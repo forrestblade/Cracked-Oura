@@ -20,10 +20,10 @@ class CommonProcessor(IngestionBase):
             return
 
         records = []
-        for _, row in df.iterrows():
+        stamps = self._datetime_values(df, "timestamp")
+        for (_, row), ts in zip(df.iterrows(), stamps):
             try:
                 bpm = self._parse_int(row.get("bpm"))
-                ts = self._parse_datetime(row.get("timestamp"))
                 # timestamp is the primary key: one NULL fails the batch
                 if bpm is None or ts is None:
                     continue
@@ -44,10 +44,10 @@ class CommonProcessor(IngestionBase):
             return
 
         records = []
-        for _, row in df.iterrows():
+        stamps = self._datetime_values(df, "timestamp")
+        for (_, row), ts in zip(df.iterrows(), stamps):
             try:
                 skin_temp = self._parse_float(row.get("skin_temp"))
-                ts = self._parse_datetime(row.get("timestamp"))
                 if skin_temp is None or ts is None:
                     continue
 
@@ -63,9 +63,9 @@ class CommonProcessor(IngestionBase):
 
     def process_ring_battery(self, df: pd.DataFrame):
         records = []
-        for _, row in df.iterrows():
+        stamps = self._datetime_values(df, "timestamp")
+        for (_, row), ts in zip(df.iterrows(), stamps):
             try:
-                ts = self._parse_datetime(row.get("timestamp"))
                 if ts is None:
                     continue
                 batt = RingBattery(
@@ -98,12 +98,16 @@ class CommonProcessor(IngestionBase):
 
     def process_tag(self, df: pd.DataFrame):
         records = []
-        for _, row in df.iterrows():
+        for (_, row), start, end in zip(
+            df.iterrows(),
+            self._datetime_values(df, "start_time"),
+            self._datetime_values(df, "end_time"),
+        ):
             try:
                 tag = Tag(
                     id=self._row_id(row),
-                    start_time=self._parse_datetime(row.get("start_time")),
-                    end_time=self._parse_datetime(row.get("end_time")),
+                    start_time=start,
+                    end_time=end,
                     tag_type_code=row.get("tag_type_code"),
                     comment=row.get("comment"),
                 )
@@ -114,11 +118,12 @@ class CommonProcessor(IngestionBase):
 
     def process_cardiovascular_age(self, df: pd.DataFrame):
         records = []
-        for _, row in df.iterrows():
+        days = self._date_values(df, "day")
+        for (_, row), day in zip(df.iterrows(), days):
             try:
                 rec = CardiovascularAge(
                     id=self._row_id(row),
-                    day=self._parse_date(row.get("day")),
+                    day=day,
                     vascular_age=self._parse_int(row.get("vascular_age")),
                 )
                 records.append(rec)
