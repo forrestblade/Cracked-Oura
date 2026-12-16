@@ -544,3 +544,49 @@ def test_a_literal_nan_id_is_treated_as_blank(session, tmp_path):
     OuraParser(session).parse_directory(str(tmp_path))
     ids = [t.id for t in rows(session, models.Tag)]
     assert len(ids) == 2 and all(len(i) == 36 for i in ids)
+
+
+def test_one_unreadable_file_does_not_drop_the_files_after_it(session, tmp_path):
+    """parse_directory had no catch per file: the first file that raised
+    ended the import, and every file after it was skipped. Now the others
+    go in and the error, raised at the end, names the files that failed."""
+    bad = b"id;day;score\nS;2026-01-01;\xff\xfe80\n"  # not UTF-8
+    (tmp_path / "sleeptime.csv").write_bytes(bad)
+    (tmp_path / "workout.csv").write_bytes(bad)
+    write(tmp_path / "dailysleep.csv", "id;day;score\nS;2026-01-01;80\n")
+    write(tmp_path / "dailyreadiness.csv", "id;day;score\nR;2026-01-01;70\n")
+    write(tmp_path / "dailyactivity.csv", "id;day;score\nA;2026-01-01;60\n")
+    write(tmp_path / "session.csv",
+          "id;day;start_datetime;end_datetime;type\nE;2026-01-01;2026-01-01T07:00:00;;breath\n")
+    write(tmp_path / "heartrate.csv", "timestamp;bpm;source\n2026-01-01T01:00:00;60;rest\n")
+    write(tmp_path / "ringbatterylevel.csv",
+          "timestamp;level;charging;in_charger\n2026-01-01T08:00:00;87;0;0\n")
+    with pytest.raises(Exception) as err:
+        OuraParser(session).parse_directory(str(tmp_path))
+    assert "sleeptime.csv" in str(err.value) and "workout.csv" in str(err.value)
+    assert "dailysleep.csv" not in str(err.value)
+    assert [s.score for s in rows(session, models.Sleep)] == [80]
+    assert [r.score for r in rows(session, models.Readiness)] == [70]
+    assert [a.score for a in rows(session, models.Activity)] == [60]
+    assert [m.type for m in rows(session, models.Meditation)] == ["breath"]
+    assert [h.bpm for h in rows(session, models.HeartRate)] == [60]
+    assert [b.level for b in rows(session, models.RingBattery)] == [87]
+    assert rows(session, models.Workout) == []
+
+
+def test_a_processor_that_fails_midway_leaves_nothing_pending(session, tmp_path, monkeypatch):
+    """A processor that raised after adding rows to the session left them
+    pending; the next file's query flushed them in with its own."""
+    from backend.src.ingestion.processors.activity import ActivityProcessor
+
+    def broken(self, df):
+        self.session.add(models.Activity(id="half", day=date(2026, 5, 5)))
+        raise RuntimeError("stress went wrong")
+
+    monkeypatch.setattr(ActivityProcessor, "process_stress", broken)
+    write(tmp_path / "daytimestress.csv", "timestamp;stress_value\n2026-05-05T10:00:00;20\n")
+    write(tmp_path / "heartrate.csv", "timestamp;bpm;source\n2026-01-01T01:00:00;60;rest\n")
+    with pytest.raises(Exception, match="daytimestress.csv"):
+        OuraParser(session).parse_directory(str(tmp_path))
+    assert [h.bpm for h in rows(session, models.HeartRate)] == [60]
+    assert rows(session, models.Activity) == []

@@ -15,6 +15,17 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("OuraParser")
 
 
+class IngestionError(Exception):
+    """Some files of an export failed; every other file was imported."""
+
+    def __init__(self, failures: dict):
+        self.failures = failures
+        listed = "; ".join(f"{name}: {err!r}" for name, err in failures.items())
+        super().__init__(
+            f"Could not import {listed}. The other files were imported."
+        )
+
+
 class OuraParser(IngestionBase):
     def __init__(self, session: Session):
         super().__init__(session)
@@ -50,13 +61,40 @@ class OuraParser(IngestionBase):
             self.parse_directory(target_dir)
 
     def parse_directory(self, dir_path: str):
-        """Parses all supported CSV files in the directory, merging related files."""
+        """Parses all supported CSV files in the directory, merging related
+        files. A file that fails is logged and skipped, the rest still go in,
+        and IngestionError at the end names each one that failed."""
+        failures: dict = {}
+
+        def read(filename):
+            try:
+                return self._read_csv_robust(os.path.join(dir_path, filename))
+            except Exception as e:
+                logger.error(f"Could not read {filename}: {e!r}")
+                failures[filename] = e
+                return None
+
+        def run(filename, func, *args):
+            try:
+                func(*args)
+            except Exception as e:
+                # Drop whatever the processor left pending, or the next
+                # file's query would flush it in.
+                self.session.rollback()
+                logger.error(f"Could not import {filename}: {e!r}")
+                failures[filename] = e
+
+        self._parse_files(dir_path, read, run)
+        if failures:
+            raise IngestionError(failures)
+
+    def _parse_files(self, dir_path, read, run):
 
         # --- 1. Sleep Data ---
         # Merge dailysleep.csv + sleeptime.csv + dailyspo2.csv
-        sleep_df = self._read_csv_robust(os.path.join(dir_path, "dailysleep.csv"))
-        sleeptime_df = self._read_csv_robust(os.path.join(dir_path, "sleeptime.csv"))
-        spo2_df = self._read_csv_robust(os.path.join(dir_path, "dailyspo2.csv"))
+        sleep_df = read("dailysleep.csv")
+        sleeptime_df = read("sleeptime.csv")
+        spo2_df = read("dailyspo2.csv")
 
         merged_sleep = sleep_df
 
@@ -90,15 +128,14 @@ class OuraParser(IngestionBase):
 
         if merged_sleep is not None and not merged_sleep.empty:
             logger.info("Processing Sleep Data...")
-            self.sleep_processor.process_sleep(merged_sleep)
+            run("dailysleep.csv", self.sleep_processor.process_sleep, merged_sleep)
 
         # --- 2. Readiness Data ---
         # Merge dailyreadiness.csv + dailystress.csv
-        readiness_df = self._read_csv_robust(
-            os.path.join(dir_path, "dailyreadiness.csv")
-        )
-        stress_df = self._read_csv_robust(os.path.join(dir_path, "dailystress.csv"))
+        readiness_df = read("dailyreadiness.csv")
+        stress_df = read("dailystress.csv")
 
+        readiness = self.readiness_processor.process_readiness
         if readiness_df is not None and not readiness_df.empty:
             if stress_df is not None and not stress_df.empty:
                 if "day" in readiness_df.columns and "day" in stress_df.columns:
@@ -110,35 +147,33 @@ class OuraParser(IngestionBase):
                         suffixes=("", "_stress"),
                     )
                     logger.info("Processing Readiness Data...")
-                    self.readiness_processor.process_readiness(merged_readiness)
+                    run("dailyreadiness.csv", readiness, merged_readiness)
                 else:
-                    self.readiness_processor.process_readiness(readiness_df)
+                    run("dailyreadiness.csv", readiness, readiness_df)
             else:
                 logger.info("Processing Readiness Data...")
-                self.readiness_processor.process_readiness(readiness_df)
+                run("dailyreadiness.csv", readiness, readiness_df)
         elif stress_df is not None and not stress_df.empty:
             logger.info("Processing dailystress.csv as Readiness...")
-            self.readiness_processor.process_readiness(stress_df)
+            run("dailystress.csv", readiness, stress_df)
 
         # --- 3. Activity & Other Data ---
 
         # Activity
-        act_df = self._read_csv_robust(os.path.join(dir_path, "dailyactivity.csv"))
+        act_df = read("dailyactivity.csv")
         if act_df is not None and not act_df.empty:
             logger.info("Processing Activity Data...")
-            self.activity_processor.process_activity(act_df)
+            run("dailyactivity.csv", self.activity_processor.process_activity, act_df)
 
         # Resilience
-        res_df = self._read_csv_robust(os.path.join(dir_path, "dailyresilience.csv"))
+        res_df = read("dailyresilience.csv")
         if res_df is not None and not res_df.empty:
-            self.readiness_processor.process_resilience(res_df)
+            run("dailyresilience.csv", self.readiness_processor.process_resilience, res_df)
 
         # Stress (Daytime) - Merged into Activity by processor
-        day_stress_df = self._read_csv_robust(
-            os.path.join(dir_path, "daytimestress.csv")
-        )
+        day_stress_df = read("daytimestress.csv")
         if day_stress_df is not None and not day_stress_df.empty:
-            self.activity_processor.process_stress(day_stress_df)
+            run("daytimestress.csv", self.activity_processor.process_stress, day_stress_df)
 
         # File-based processors
         path_map = {
@@ -153,7 +188,7 @@ class OuraParser(IngestionBase):
             fpath = os.path.join(dir_path, filename)
             if os.path.exists(fpath):
                 logger.info(f"Processing {filename}...")
-                func(fpath)
+                run(filename, func, fpath)
 
         # DataFrame-based common processors
         common_map = {
@@ -166,6 +201,6 @@ class OuraParser(IngestionBase):
         for filename, process_df in common_map.items():
             fpath = os.path.join(dir_path, filename)
             if os.path.exists(fpath):
-                df = self._read_csv_robust(fpath)
+                df = read(filename)
                 if df is not None and not df.empty:
-                    process_df(df)
+                    run(filename, process_df, df)
