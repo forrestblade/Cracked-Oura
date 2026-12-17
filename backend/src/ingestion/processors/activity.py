@@ -219,3 +219,4 @@ class ActivityProcessor(IngestionBase):
         except Exception as e:
             self.session.rollback()
             logger.error(f"Error merging stress data: {e}")
+            raise

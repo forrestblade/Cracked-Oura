@@ -712,6 +712,26 @@ def test_an_unreadable_file_of_a_merge_keeps_what_its_partners_stored(
     assert sleep_and_readiness(session) == before
 
 
+def test_a_daytimestress_file_the_database_turns_down_is_named(session, tmp_path):
+    """process_stress rolled back a failed commit and returned, so the import
+    answered success and daytimestress.csv was never named as failed. Now
+    the failure reaches the error, and the stored readings stay."""
+    for name in ("dailyactivity.csv", "daytimestress.csv"):
+        write(tmp_path / name, GOOD_GROUPS[name])
+    OuraParser(session).parse_directory(str(tmp_path))
+    session.execute(sa_text(
+        "CREATE TRIGGER no_stress BEFORE UPDATE OF stress ON activity "
+        "BEGIN SELECT RAISE(ABORT, 'turned down'); END"))
+    session.commit()
+    write(tmp_path / "daytimestress.csv",
+          "timestamp;stress_value;recovery_value\n2026-01-01T13:00:00;90;0\n")
+    with pytest.raises(IngestionError) as err:
+        OuraParser(session).parse_directory(str(tmp_path))
+    assert list(err.value.failures) == ["daytimestress.csv"]
+    session.expire_all()
+    assert [a.stress for a in rows(session, models.Activity)] == [STRESS]
+
+
 def test_the_error_carries_no_file_bytes_and_stays_short(session, tmp_path):
     """The error named each failure by its repr, and a UnicodeDecodeError's
     repr holds the chunk it could not decode: on a long heart-rate file,
