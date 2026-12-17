@@ -100,6 +100,10 @@ class ActivityProcessor(IngestionBase):
             self._datetime_values(df, "end_datetime"),
         ):
             try:
+                day = day or self._day_of(start)
+                if day is None:
+                    self._skip()
+                    continue
                 workout = self._record(
                     Workout,
                     id=self._row_id(row),
@@ -134,6 +138,10 @@ class ActivityProcessor(IngestionBase):
             self._datetime_values(df, "end_datetime"),
         ):
             try:
+                day = day or self._day_of(start)
+                if day is None:
+                    self._skip()
+                    continue
                 session = self._record(
                     Meditation,
                     id=self._row_id(row),
@@ -150,6 +158,12 @@ class ActivityProcessor(IngestionBase):
                 continue
 
         self._upsert(Meditation, records, ["id"])
+
+    def _day_of(self, start):
+        """The day of a workout or session with a blank day column: the
+        date of its start in the start's own UTC offset, the wearer's
+        local date. day is NOT NULL, so a row with neither is left out."""
+        return start.date() if start else None
 
     def process_stress(self, df: pd.DataFrame):
         """Merges daytime stress data into the Activity table."""

@@ -7,6 +7,8 @@ semicolons is "", and a row cut short is padded with None, which pandas 3
 turns into NaN. Each case below tries both where the column allows it."""
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
@@ -116,3 +118,34 @@ def test_a_battery_row_without_a_level_is_left_out(session, tmp_path):
            for r in rows(session, models.RingBattery)]
     assert got == [(80, False, False), (79, True, False)]
     assert parser.skipped == {"ringbatterylevel.csv": 2}
+
+
+# --- workout.csv and session.csv: day ------------------------------------------
+
+WORKOUT_HEAD = ("id;activity;calories;day;distance;end_datetime;intensity;"
+                "label;source;start_datetime\n")
+
+
+def test_a_workout_without_a_day_takes_its_start_date(session, tmp_path):
+    """Default: the local date of start_datetime; skip when that is
+    blank too."""
+    parser = ingest(session, tmp_path, {"workout.csv": WORKOUT_HEAD
+        + "w1;walking;100;2026-01-01;1000;2026-01-01T10:30:00+00:00;easy;;manual;2026-01-01T10:00:00+00:00\n"
+        # evening in New York: the UTC date would be the 3rd
+        + "w2;cycling;200;;5000;2026-01-02T23:00:00-05:00;hard;;manual;2026-01-02T22:00:00-05:00\n"
+        + "w3;running;300;;3000;;easy;;manual;\n"})
+    got = {r.id: r.day for r in rows(session, models.Workout)}
+    assert got == {"w1": date(2026, 1, 1), "w2": date(2026, 1, 2)}
+    assert parser.skipped == {"workout.csv": 1}
+
+
+def test_a_session_without_a_day_takes_its_start_date(session, tmp_path):
+    parser = ingest(session, tmp_path, {"session.csv":
+        "id;day;start_datetime;end_datetime;type;mood\n"
+        "s1;2026-01-01;2026-01-01T10:00:00+00:00;2026-01-01T10:10:00+00:00;breathing;good\n"
+        "s2;;2026-01-02T22:00:00-05:00;2026-01-02T22:10:00-05:00;breathing;good\n"
+        "s3;;;;breathing;good\n"
+        "s4\n"})                                        # row cut short
+    got = {r.id: r.day for r in rows(session, models.Meditation)}
+    assert got == {"s1": date(2026, 1, 1), "s2": date(2026, 1, 2)}
+    assert parser.skipped == {"session.csv": 2}
