@@ -149,3 +149,19 @@ def test_a_session_without_a_day_takes_its_start_date(session, tmp_path):
     got = {r.id: r.day for r in rows(session, models.Meditation)}
     assert got == {"s1": date(2026, 1, 1), "s2": date(2026, 1, 2)}
     assert parser.skipped == {"session.csv": 2}
+
+
+# --- sleepmodel.csv: day ---------------------------------------------------------
+
+def test_a_sleep_session_without_a_day_is_left_out(session, tmp_path):
+    """Skip: Oura gives a night the day it belongs to, which a bedtime
+    alone does not tell (a night that starts after midnight)."""
+    parser = ingest(session, tmp_path, {"sleepmodel.csv":
+        "id;day;bedtime_start;bedtime_end;type\n"
+        "z1;2026-01-01;2026-01-01T00:00:00+00:00;2026-01-01T07:00:00+00:00;long_sleep\n"
+        "z2;;2026-01-02T00:00:00+00:00;2026-01-02T07:00:00+00:00;long_sleep\n"
+        "z3;someday;2026-01-03T00:00:00+00:00;2026-01-03T07:00:00+00:00;long_sleep\n"
+        "z4;2026-01-04;2026-01-04T00:00:00+00:00;2026-01-04T07:00:00+00:00;long_sleep\n"})
+    got = {r.id: r.day for r in rows(session, models.SleepSession)}
+    assert got == {"z1": date(2026, 1, 1), "z4": date(2026, 1, 4)}
+    assert parser.skipped == {"sleepmodel.csv": 2}

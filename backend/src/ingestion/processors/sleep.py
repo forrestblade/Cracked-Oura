@@ -63,7 +63,8 @@ class SleepProcessor(IngestionBase):
         for row, day_val, bedtime_start, bedtime_end in zip(
             self._rows(df), days, starts, ends
         ):
-            if pd.isna(row.get("day")):
+            # day is NOT NULL: a blank or unreadable one failed the file
+            if not day_val:
                 self._skip()
                 continue
 
