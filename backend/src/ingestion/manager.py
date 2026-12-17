@@ -4,6 +4,7 @@ import tempfile
 import logging
 import pandas as pd
 from sqlalchemy.orm import Session
+from backend.src import models
 from .base import IngestionBase
 from .processors.sleep import SleepProcessor
 from .processors.activity import ActivityProcessor
@@ -36,6 +37,35 @@ class IngestionError(Exception):
 
 class HeldBack(Exception):
     """A file not imported because a file it is merged with failed."""
+
+
+# The files stored merged, one row per day, and the columns each one fills.
+# A file that gives no rows this import (missing, header only, not merged)
+# leaves its columns as stored: the upsert would set them to NULL.
+MERGED = {
+    models.Sleep: {
+        "dailysleep.csv": ("id", "score", "contributors"),
+        "sleeptime.csv": ("optimal_bedtime", "recommendation", "status"),
+        "dailyspo2.csv": ("average_spo2", "breathing_disturbance_index"),
+    },
+    models.Readiness: {
+        "dailyreadiness.csv": (
+            "id", "score", "temperature_deviation",
+            "temperature_trend_deviation", "contributors",
+        ),
+        "dailystress.csv": ("stress_high", "recovery_high", "day_summary"),
+    },
+}
+
+
+def kept_columns(model, used) -> list:
+    """The columns of model's merged files that are not in used."""
+    return [
+        col
+        for name, cols in MERGED[model].items()
+        if name not in used
+        for col in cols
+    ]
 
 
 class OuraParser(IngestionBase):
@@ -147,6 +177,9 @@ class OuraParser(IngestionBase):
             sleep_df = sleeptime_df = spo2_df = None
 
         merged_sleep = sleep_df
+        used = set()
+        if sleep_df is not None and not sleep_df.empty:
+            used.add("dailysleep.csv")
 
         # Merge sleeptime
         if sleeptime_df is not None and not sleeptime_df.empty:
@@ -159,8 +192,10 @@ class OuraParser(IngestionBase):
                         how="outer",
                         suffixes=("", "_time"),
                     )
+                    used.add("sleeptime.csv")
             else:
                 merged_sleep = sleeptime_df
+                used.add("sleeptime.csv")
 
         # Merge spo2
         if spo2_df is not None and not spo2_df.empty:
@@ -173,12 +208,19 @@ class OuraParser(IngestionBase):
                         how="outer",
                         suffixes=("", "_spo2"),
                     )
+                    used.add("dailyspo2.csv")
             else:
                 merged_sleep = spo2_df
+                used.add("dailyspo2.csv")
 
         if merged_sleep is not None and not merged_sleep.empty:
             logger.info("Processing Sleep Data...")
-            run("dailysleep.csv", self.sleep_processor.process_sleep, merged_sleep)
+            run(
+                "dailysleep.csv",
+                self.sleep_processor.process_sleep,
+                merged_sleep,
+                kept_columns(models.Sleep, used),
+            )
 
         # --- 2. Readiness Data ---
         # Merge dailyreadiness.csv + dailystress.csv
@@ -188,6 +230,7 @@ class OuraParser(IngestionBase):
             readiness_df = stress_df = None
 
         readiness = self.readiness_processor.process_readiness
+        only_readiness = kept_columns(models.Readiness, {"dailyreadiness.csv"})
         if readiness_df is not None and not readiness_df.empty:
             if stress_df is not None and not stress_df.empty:
                 if "day" in readiness_df.columns and "day" in stress_df.columns:
@@ -201,13 +244,18 @@ class OuraParser(IngestionBase):
                     logger.info("Processing Readiness Data...")
                     run("dailyreadiness.csv", readiness, merged_readiness)
                 else:
-                    run("dailyreadiness.csv", readiness, readiness_df)
+                    run("dailyreadiness.csv", readiness, readiness_df, only_readiness)
             else:
                 logger.info("Processing Readiness Data...")
-                run("dailyreadiness.csv", readiness, readiness_df)
+                run("dailyreadiness.csv", readiness, readiness_df, only_readiness)
         elif stress_df is not None and not stress_df.empty:
             logger.info("Processing dailystress.csv as Readiness...")
-            run("dailystress.csv", readiness, stress_df)
+            run(
+                "dailystress.csv",
+                readiness,
+                stress_df,
+                kept_columns(models.Readiness, {"dailystress.csv"}),
+            )
 
         # --- 3. Activity & Other Data ---
 

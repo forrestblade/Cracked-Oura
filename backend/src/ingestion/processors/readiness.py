@@ -1,5 +1,6 @@
 import pandas as pd
 import logging
+from typing import Sequence
 from backend.src.models import Readiness, Resilience
 from backend.src.ingestion.base import IngestionBase
 
@@ -7,7 +8,9 @@ logger = logging.getLogger("ReadinessProcessor")
 
 
 class ReadinessProcessor(IngestionBase):
-    def process_readiness(self, df: pd.DataFrame):
+    def process_readiness(self, df: pd.DataFrame, keep: Sequence[str] = ()):
+        """Upserts df's rows on day. A stored day keeps its keep columns:
+        those of a merged file this import gave no rows."""
         # Deduplicate by day to avoid unique constraint errors
         if "day" in df.columns:
             df = df.drop_duplicates(subset=["day"], keep="last")
@@ -40,7 +43,7 @@ class ReadinessProcessor(IngestionBase):
             )
             records.append(rec)
 
-        self._upsert(Readiness, records, ["day"])
+        self._upsert(Readiness, records, ["day"], keep=keep)
 
     def process_resilience(self, df: pd.DataFrame):
         records = []

@@ -270,7 +270,9 @@ of such a group cannot be read, the others wait too and are named in the
 error, so the days already stored keep every column. `daytimestress.csv`
 fills the stress readings of the days `dailyactivity.csv` gives; importing
 `dailyactivity.csv` leaves a stored day's readings as they are, so the two
-go in apart and a failed `daytimestress.csv` blanks none of them.
+go in apart and a failed `daytimestress.csv` blanks none of them. A file
+of these that an export leaves out, or that has no rows or no `day` column,
+leaves its columns on the stored days as they were.
 
 Importing the same export again adds nothing: each row has an id and is
 updated in place. A row the export gives without an id (a line one field

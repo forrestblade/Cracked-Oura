@@ -712,6 +712,73 @@ def test_an_unreadable_file_of_a_merge_keeps_what_its_partners_stored(
     assert sleep_and_readiness(session) == before
 
 
+@pytest.mark.parametrize("gone", [
+    "sleeptime.csv", "dailyspo2.csv", "dailysleep.csv",
+    "dailystress.csv", "dailyreadiness.csv", "daytimestress.csv",
+])
+@pytest.mark.parametrize("how", ["missing", "header only"])
+def test_a_partner_file_left_out_of_an_export_blanks_nothing(session, tmp_path, gone, how):
+    """Re-importing an export without one file of a merged group went in
+    without error and set that file's columns to NULL on every stored
+    day. Now a file that is missing or has no rows leaves its columns as
+    they are."""
+    for name, text in GOOD_GROUPS.items():
+        write(tmp_path / name, text)
+    OuraParser(session).parse_directory(str(tmp_path))
+    before = sleep_and_readiness(session)
+    if how == "missing":
+        (tmp_path / gone).unlink()
+    else:
+        write(tmp_path / gone, GOOD_GROUPS[gone].split("\n")[0] + "\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    assert sleep_and_readiness(session) == before
+
+
+@pytest.mark.parametrize("name, text", [
+    ("sleeptime.csv", "id;recommendation;status\nT;later;bad\n"),
+    ("dailyspo2.csv", "id;breathing_disturbance_index\nP;9\n"),
+    ("dailystress.csv", "id;stress_high;day_summary\nX;1;stressful\n"),
+])
+def test_a_partner_file_without_a_day_column_blanks_nothing(session, tmp_path, name, text):
+    """Such a file cannot be merged by day and is left out of the merge;
+    its columns stay as stored."""
+    for n, t in GOOD_GROUPS.items():
+        write(tmp_path / n, t)
+    OuraParser(session).parse_directory(str(tmp_path))
+    before = sleep_and_readiness(session)
+    write(tmp_path / name, text)
+    OuraParser(session).parse_directory(str(tmp_path))
+    assert sleep_and_readiness(session) == before
+
+
+def test_the_files_that_are_there_still_update_their_columns(session, tmp_path):
+    for name, text in GOOD_GROUPS.items():
+        write(tmp_path / name, text)
+    OuraParser(session).parse_directory(str(tmp_path))
+    for name in ("sleeptime.csv", "dailyreadiness.csv", "daytimestress.csv"):
+        (tmp_path / name).unlink()
+    write(tmp_path / "dailysleep.csv", "id;day;score\nS;2026-01-01;81\n")
+    write(tmp_path / "dailyspo2.csv", "id;day;breathing_disturbance_index\nP;2026-01-01;4\n")
+    write(tmp_path / "dailystress.csv", "id;day;stress_high\nX;2026-01-01;60\n")
+    write(tmp_path / "dailyactivity.csv", "id;day;score;steps\nA;2026-01-01;78;6000\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    # dailyspo2.csv's file has no spo2_percentage column now: its average is blank.
+    assert sleep_and_readiness(session) == (
+        [(81, "earlier", "ok", None, 4)], [(70, 60, None)], [(78, 6000, STRESS)])
+    session.expire_all()
+    (s,) = rows(session, models.Sleep)
+    (r,) = rows(session, models.Readiness)
+    assert (s.id, r.id) == ("S", "R")
+
+
+def test_the_merged_column_lists_cover_every_column():
+    from backend.src.ingestion.manager import MERGED
+    for model, parts in MERGED.items():
+        cols = [c for part in parts.values() for c in part]
+        assert len(cols) == len(set(cols))
+        assert sorted(cols + ["day"]) == sorted(model.__table__.columns.keys())
+
+
 def test_a_daytimestress_file_the_database_turns_down_is_named(session, tmp_path):
     """process_stress rolled back a failed commit and returned, so the import
     answered success and daytimestress.csv was never named as failed. Now
