@@ -837,6 +837,27 @@ def test_the_files_that_are_there_still_update_their_columns(session, tmp_path):
         [(81, "earlier", "ok", None, 4)], [(70, 60, None)], [(78, 6000, STRESS)])
 
 
+
+@pytest.mark.parametrize("with_dailysleep", [True, False])
+def test_a_changed_sleeptime_file_updates_the_stored_days(session, tmp_path, with_dailysleep):
+    """A re-import with a changed sleeptime.csv sets its columns on the days
+    already stored, merged with dailysleep.csv or alone. Marking it as not
+    given would keep the old values (Quinn's surviving mutant, S6)."""
+    for name, text in GOOD_GROUPS.items():
+        write(tmp_path / name, text)
+    OuraParser(session).parse_directory(str(tmp_path))
+    if not with_dailysleep:
+        (tmp_path / "dailysleep.csv").unlink()
+    write(tmp_path / "sleeptime.csv",
+          "id;day;optimal_bedtime;recommendation;status\n"
+          'T;2026-01-01;"{""start_offset"": -3600}";later;bad\n')
+    OuraParser(session).parse_directory(str(tmp_path))
+    session.expire_all()
+    (s,) = rows(session, models.Sleep)
+    assert (s.optimal_bedtime, s.recommendation, s.status) == (
+        {"start_offset": -3600}, "later", "bad")
+    assert (s.score, s.average_spo2) == (80, 97.5)
+
 def test_one_day_given_twice_in_a_lone_partner_file_keeps_the_last_row(session, tmp_path):
     """A day spelled two ways is two rows of the upsert; the later one wins
     whole, id too, also when the file goes in without its main file."""
