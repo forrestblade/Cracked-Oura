@@ -443,6 +443,26 @@ def test_rows_without_an_id_field_survive_a_reimport(session, tmp_path):
     assert sorted(w.activity for w in rows(session, models.Workout)) == ["cycling", "running"]
 
 
+def test_identical_lines_without_an_id_are_one_row(session, tmp_path):
+    """A missing id is made from the line itself (44aecb8), so two identical
+    lines get one id and the upsert keeps one row; before, each got a
+    random id and both were stored. One row is right: the lines say
+    nothing that tells them apart, a line repeated with its id already
+    collapses the same way, and an id that also counted the line's place
+    would change, and duplicate the row, when the export gains a line
+    above it. Blank ids (the field there but empty) behave the same."""
+    write(tmp_path / "enhancedtag.csv",
+          "id;start_time;end_time;tag_type_code;comment\n"
+          "2026-01-01T20:00:00;;coffee;\n2026-01-01T20:00:00;;coffee;\n"
+          ";2026-01-02T20:00:00;;alcohol;\n;2026-01-02T20:00:00;;alcohol;\n"
+          "2026-01-03T20:00:00;;coffee;\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    OuraParser(session).parse_directory(str(tmp_path))
+    tags = rows(session, models.Tag)
+    assert sorted((t.start_time.day, t.tag_type_code) for t in tags) == [
+        (1, "coffee"), (2, "alcohol"), (3, "coffee")]
+
+
 def test_blank_readiness_ids_do_not_abort_the_import(session, tmp_path):
     """A blank id went in as "" for every row, the second row hit the
     UNIQUE id constraint and the import stopped before activity and the
