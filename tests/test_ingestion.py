@@ -680,6 +680,25 @@ def test_an_unreadable_file_of_a_merge_keeps_what_its_partners_stored(
     assert sleep_and_readiness(session) == before
 
 
+def test_the_error_carries_no_file_bytes_and_stays_short(session, tmp_path):
+    """The error named each failure by its repr, and a UnicodeDecodeError's
+    repr holds the chunk it could not decode: on a long heart-rate file,
+    thousands of characters of health data, sent back as the HTTP 500
+    detail. Now each failure is its type and message, cut to 200
+    characters."""
+    rows_ = "".join(f"2026-01-01T{h:02d}:{m:02d}:00;6{m % 10};rest\n"
+                    for h in range(24) for m in range(60))
+    (tmp_path / "heartrate.csv").write_bytes(
+        b"timestamp;bpm;source\n" + rows_.encode() + b"\xff\n")
+    with pytest.raises(IngestionError) as err:
+        OuraParser(session).parse_directory(str(tmp_path))
+    text = str(err.value)
+    assert "heartrate.csv: UnicodeDecodeError: 'utf-8' codec can't decode" in text
+    assert "rest" not in text and "2026-01-01T" not in text
+    long = IngestionError({"a.csv": ValueError("x" * 5000)})
+    assert len(str(long)) < 300
+
+
 def test_a_processor_that_fails_midway_leaves_nothing_pending(session, tmp_path, monkeypatch):
     """A processor that raised after adding rows to the session left them
     pending; the next file's query flushed them in with its own."""

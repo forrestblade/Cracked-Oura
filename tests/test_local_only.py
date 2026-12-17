@@ -85,6 +85,24 @@ def test_foreign_zip_upload_never_reaches_ingest(monkeypatch):
     assert called == []
 
 
+def test_a_failed_zip_import_answers_without_file_bytes(monkeypatch):
+    """The 500 detail was str(e) of whatever the import raised; an error
+    whose text holds file bytes sent them back. Now it is brief(e)."""
+    class Parser:
+        def __init__(self, *a, **k):
+            self.skipped = {}
+
+        def parse_zip(self, path):
+            raise ValueError("bad row " + "2026-01-01T00:00:00;60;rest\n" * 200)
+
+    monkeypatch.setattr(routes, "OuraParser", Parser)
+    r = client.post("/api/ingest/zip",
+                    files={"file": ("x.zip", b"PK", "application/zip")})
+    assert r.status_code == 500
+    detail = r.json()["detail"]
+    assert detail.startswith("ValueError: bad row") and len(detail) <= 200
+
+
 def test_request_refusal_names_the_reason():
     assert main.request_refusal(None, "127.0.0.1:8000") is None
     assert main.request_refusal("https://x.test", "127.0.0.1:8000") == \

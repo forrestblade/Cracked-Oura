@@ -15,12 +15,20 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("OuraParser")
 
 
+def brief(err: BaseException, limit: int = 200) -> str:
+    """err as "Type: message", at most limit characters. Not repr: a
+    UnicodeDecodeError's repr holds the bytes it could not decode, which
+    are rows of the user's health data."""
+    text = f"{type(err).__name__}: {err}"
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
 class IngestionError(Exception):
     """Some files of an export failed; every other file was imported."""
 
     def __init__(self, failures: dict):
         self.failures = failures
-        listed = "; ".join(f"{name}: {err!r}" for name, err in failures.items())
+        listed = "; ".join(f"{name}: {brief(err)}" for name, err in failures.items())
         super().__init__(
             f"Could not import {listed}. The other files were imported."
         )
@@ -89,7 +97,7 @@ class OuraParser(IngestionBase):
             try:
                 return self._read_csv_robust(os.path.join(dir_path, filename))
             except Exception as e:
-                logger.error(f"Could not read {filename}: {e!r}")
+                logger.error(f"Could not read {filename}: {brief(e)}")
                 failures[filename] = e
                 return None
 
@@ -105,7 +113,7 @@ class OuraParser(IngestionBase):
                 # Drop whatever the processor left pending, or the next
                 # file's query would flush it in.
                 self.session.rollback()
-                logger.error(f"Could not import {filename}: {e!r}")
+                logger.error(f"Could not import {filename}: {brief(e)}")
                 failures[filename] = e
 
         def held(*group):

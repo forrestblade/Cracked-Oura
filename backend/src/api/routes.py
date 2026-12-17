@@ -34,6 +34,7 @@ from ..models import (
 )
 from .schemas import DayDataResponse
 from ..ingestion import OuraParser
+from ..ingestion.manager import IngestionError, brief
 from ..llm import DataAnalyst
 
 # Logging
@@ -439,8 +440,11 @@ async def ingest_zip(file: UploadFile = File(...), db: Session = Depends(get_db)
         # File name -> rows left out (a required value blank or unreadable).
         return {"message": "Ingestion successful", "skipped_rows": parser.skipped}
     except Exception as e:
-        logger.error(f"Ingestion error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        # IngestionError cuts each file's error short itself; anything else
+        # is cut here. Neither carries the bytes of the file.
+        detail = str(e) if isinstance(e, IngestionError) else brief(e)
+        logger.error(f"Ingestion error: {detail}")
+        raise HTTPException(status_code=500, detail=detail)
     finally:
         # The upload is a copy of the user's health data; never leave it.
         if tmp_path:
