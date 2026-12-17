@@ -168,6 +168,20 @@ def test_a_sleep_session_without_a_day_is_left_out(session, tmp_path):
     assert parser.skipped == {"sleepmodel.csv": 2}
 
 
+def test_a_number_too_big_for_sqlite_is_unreadable_not_a_failed_file(session, tmp_path):
+    """A 40-digit period (a sleep stage string in the wrong column) is
+    unreadable: stored as NULL like "x", and the rest of the row and file
+    still go in."""
+    big = "4411443434411312211424122411342233243233"
+    parser = ingest(session, tmp_path, {"sleepmodel.csv":
+        "id;day;bedtime_start;period;time_in_bed\n"
+        f"z1;2026-01-01;2026-01-01T00:00:00+00:00;{big};28800\n"
+        "z2;2026-01-02;2026-01-02T00:00:00+00:00;1;27000\n"})
+    got = {r.id: (r.period, r.time_in_bed) for r in rows(session, models.SleepSession)}
+    assert got == {"z1": (None, 28800), "z2": (1, 27000)}
+    assert parser.skipped == {}
+
+
 # --- dailycardiovascularage.csv: day -------------------------------------------
 
 def test_a_cardiovascular_age_without_a_day_is_left_out(session, tmp_path):

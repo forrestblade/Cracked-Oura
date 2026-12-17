@@ -58,6 +58,10 @@ def _as_datetime(ts) -> Optional[datetime]:
         return None
 
 
+# SQLite's INTEGER range.
+_INT_MIN, _INT_MAX = -(2**63), 2**63 - 1
+
+
 class _Row(dict):
     """One row as DataFrame.iterrows gives it, without building a Series:
     get and [] by column, tolist() in column order."""
@@ -426,13 +430,19 @@ class IngestionBase:
         return None if f != f else f
 
     def _parse_int(self, val):
+        """val as an int, or None when it is blank, not a number, or outside
+        SQLite's 64-bit INTEGER (which failed the whole file)."""
         if val is None or val == "":
             return None
         try:
-            # Handle "100.0" strings as 100
-            return int(float(val))
+            number = int(val)
         except (ValueError, TypeError, OverflowError):
-            return None
+            try:
+                # Handle "100.0" strings as 100
+                number = int(float(val))
+            except (ValueError, TypeError, OverflowError):
+                return None
+        return number if _INT_MIN <= number <= _INT_MAX else None
 
     def _parse_sequence_to_timestamped_list(
         self, val, start_time: datetime, interval_seconds: int

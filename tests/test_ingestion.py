@@ -84,6 +84,12 @@ def test_read_right_aligns_dailyactivity_rows_missing_leading_columns(base, tmp_
 @pytest.mark.parametrize("val, expected", [
     ("12", 12), ("100.0", 100), ("", None), (None, None), ("abc", None),
     ("nan", None), ("inf", None), ("-1e400", None), ([1], None),
+    # SQLite's INTEGER is 64-bit signed: a bigger number failed the file
+    # ("Python int too large to convert to SQLite INTEGER").
+    (str(2**63 - 1), 2**63 - 1), (str(-2**63), -2**63),
+    (str(2**63), None), (str(-2**63 - 1), None), ("1e19", None),
+    ("4411443434411312211424122411342233243233", None),
+    (float("inf"), None), (float("nan"), None), (7.9, 7),
 ])
 def test_parse_int(base, val, expected):
     assert base._parse_int(val) == expected
