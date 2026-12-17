@@ -165,3 +165,18 @@ def test_a_sleep_session_without_a_day_is_left_out(session, tmp_path):
     got = {r.id: r.day for r in rows(session, models.SleepSession)}
     assert got == {"z1": date(2026, 1, 1), "z4": date(2026, 1, 4)}
     assert parser.skipped == {"sleepmodel.csv": 2}
+
+
+# --- dailycardiovascularage.csv: day -------------------------------------------
+
+def test_a_cardiovascular_age_without_a_day_is_left_out(session, tmp_path):
+    """Skip: the day is the row's key and nothing else in it dates it."""
+    parser = ingest(session, tmp_path, {"dailycardiovascularage.csv":
+        "id;day;vascular_age\n"
+        "c1;2026-01-01;30\n"
+        "c2;;31\n"
+        "c3\n"                                          # row cut short
+        "c4;2026-01-04;32\n"})
+    got = {r.day: r.vascular_age for r in rows(session, models.CardiovascularAge)}
+    assert got == {date(2026, 1, 1): 30, date(2026, 1, 4): 32}
+    assert parser.skipped == {"dailycardiovascularage.csv": 2}

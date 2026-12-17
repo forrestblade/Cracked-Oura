@@ -135,6 +135,10 @@ class CommonProcessor(IngestionBase):
         days = self._date_values(df, "day")
         for row, day in zip(self._rows(df), days):
             try:
+                # day is the key and NOT NULL: one blank failed the file
+                if day is None:
+                    self._skip()
+                    continue
                 rec = self._record(
                     CardiovascularAge,
                     id=self._row_id(row),
