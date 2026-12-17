@@ -436,7 +436,8 @@ async def ingest_zip(file: UploadFile = File(...), db: Session = Depends(get_db)
 
         parser.parse_zip(tmp_path)
 
-        return {"message": "Ingestion successful"}
+        # File name -> rows left out (a required value blank or unreadable).
+        return {"message": "Ingestion successful", "skipped_rows": parser.skipped}
     except Exception as e:
         logger.error(f"Ingestion error: {e}")
         raise HTTPException(status_code=500, detail=str(e))

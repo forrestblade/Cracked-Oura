@@ -252,6 +252,18 @@ the API:
 curl -F file=@/path/to/oura-export.zip http://127.0.0.1:8000/api/ingest/zip
 ```
 
+The answer's `skipped_rows` names each file that had rows left out and how
+many, for example `{"temperature.csv": 2}`. A row is left out when a value
+its table cannot do without is blank or unreadable: the timestamp or bpm of
+a heart-rate row, the timestamp or reading of a temperature or battery row,
+the day of a daily summary (activity falls back to its timestamp), sleep
+session or cardiovascular age, the timestamp of a daytime stress reading,
+and a row that does not parse at all. Two blanks get a default instead: a heart-rate
+row without a source is stored with source `""`, and a workout or
+meditation session without a day takes the local date of its start (it is
+left out only when the start is blank too). The rest of the file still goes
+in; a file that fails anyway is named in the error.
+
 To run the backend alone, without Electron:
 
 ```bash

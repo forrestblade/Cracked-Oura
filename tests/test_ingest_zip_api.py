@@ -25,10 +25,10 @@ def temp_dir(tmp_path, monkeypatch):
     return d
 
 
-def fake_parser(monkeypatch, fail: bool):
+def fake_parser(monkeypatch, fail: bool, skipped=None):
     class Parser:
         def __init__(self, db):
-            pass
+            self.skipped = skipped or {}
 
         def parse_zip(self, path):
             if fail:
@@ -40,8 +40,14 @@ def fake_parser(monkeypatch, fail: bool):
 def test_upload_removed_after_success(monkeypatch, temp_dir):
     fake_parser(monkeypatch, fail=False)
     assert asyncio.run(routes.ingest_zip(Upload(b"zip"), db=None)) == {
-        "message": "Ingestion successful"}
+        "message": "Ingestion successful", "skipped_rows": {}}
     assert list(temp_dir.iterdir()) == []
+
+
+def test_success_says_which_rows_were_left_out(monkeypatch, temp_dir):
+    fake_parser(monkeypatch, fail=False, skipped={"heartrate.csv": 2})
+    got = asyncio.run(routes.ingest_zip(Upload(b"zip"), db=None))
+    assert got["skipped_rows"] == {"heartrate.csv": 2}
 
 
 def test_upload_removed_after_failure(monkeypatch, temp_dir):
