@@ -115,6 +115,33 @@ def test_a_group_that_comes_back_in_the_wrong_offset_is_parsed_per_value(
         assert same(g, w), (v, g, w)
 
 
+@pytest.mark.parametrize("text", ["nan", "NaN", "NaT", '"nan"'])
+def test_a_nan_text_is_a_blank_time_not_nat(base, text):
+    """pd.to_datetime reads "nan" and "NaT" as NaT, a datetime that SQLite's
+    DateTime and Date columns cannot store ("cannot convert float NaN to
+    integer"), so one such cell failed the whole file. They are blanks."""
+    assert base._parse_datetime(text) is None
+    assert base._parse_date(text) is None
+    df = pd.DataFrame({"t": pd.Series([text, "2026-01-02T03:04:05"], dtype=object)})
+    assert base._datetime_values(df, "t") == [None, datetime(2026, 1, 2, 3, 4, 5)]
+    assert base._date_values(df, "t")[0] is None
+
+
+def test_a_session_with_a_nan_end_goes_in(tmp_path):
+    (tmp_path / "session.csv").write_text(
+        "id;day;start_datetime;end_datetime;type\n"
+        "E;2026-01-01;2026-01-01T07:00:00;nan;breathing\n", encoding="utf-8")
+    engine = create_engine("sqlite://")
+    models.Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine)()
+    try:
+        OuraParser(session).parse_directory(str(tmp_path))
+        (m,) = session.execute(select(models.Meditation)).scalars().all()
+        assert (m.type, m.end_time) == ("breathing", None)
+    finally:
+        session.close()
+
+
 def test_a_missing_column_gives_none_per_row(base):
     df = pd.DataFrame({"x": [1, 2]})
     assert base._date_values(df, "day") == [None, None]

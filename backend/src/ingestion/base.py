@@ -290,9 +290,11 @@ class IngestionBase:
         if isinstance(val, str):
             val = val.replace('"', "")
         try:
-            return pd.to_datetime(val, format="ISO8601").to_pydatetime()
+            ts = pd.to_datetime(val, format="ISO8601")
         except Exception:
             return None
+        # "nan" and "NaT" parse as NaT, which no DateTime column can store.
+        return None if pd.isna(ts) else ts.to_pydatetime()
 
     def _parse_date(self, val):
         if pd.isna(val) or val == "":
@@ -302,9 +304,10 @@ class IngestionBase:
         if isinstance(val, str):
             val = val.replace('"', "")
         try:
-            return pd.to_datetime(val).date()
+            ts = pd.to_datetime(val)
         except Exception:
             return None
+        return None if pd.isna(ts) else ts.date()
 
     # Column versions of _parse_date and _parse_datetime. pd.to_datetime per
     # value costs up to a millisecond (with format guessing), so a long
