@@ -17,7 +17,7 @@ class ActivityProcessor(IngestionBase):
         records = []
         days = self._date_values(df, "day")
         stamps = self._datetime_values(df, "timestamp")
-        for (index, row), day_val, ts in zip(df.iterrows(), days, stamps):
+        for index, row, day_val, ts in zip(df.index, self._rows(df), days, stamps):
             # Fallback for when day might be missing but timestamp exists
             if not day_val and row.get("timestamp"):
                 if ts:
@@ -90,8 +90,8 @@ class ActivityProcessor(IngestionBase):
             return
 
         records = []
-        for (_, row), day, start, end in zip(
-            df.iterrows(),
+        for row, day, start, end in zip(
+            self._rows(df),
             self._date_values(df, "day"),
             self._datetime_values(df, "start_datetime"),
             self._datetime_values(df, "end_datetime"),
@@ -122,8 +122,8 @@ class ActivityProcessor(IngestionBase):
             return
 
         records = []
-        for (_, row), day, start, end in zip(
-            df.iterrows(),
+        for row, day, start, end in zip(
+            self._rows(df),
             self._date_values(df, "day"),
             self._datetime_values(df, "start_datetime"),
             self._datetime_values(df, "end_datetime"),
@@ -163,15 +163,18 @@ class ActivityProcessor(IngestionBase):
 
         for day, group in grouped:
             # Convert group to list of dicts for the JSON column
-            stress_list = []
-            for _, row in group.iterrows():
-                stress_list.append(
-                    {
-                        "timestamp": row["timestamp"].isoformat(),
-                        "stress": self._parse_int(row.get("stress_value")),
-                        "recovery": self._parse_int(row.get("recovery_value")),
-                    }
+            stress_list = [
+                {
+                    "timestamp": ts.isoformat(),
+                    "stress": self._parse_int(stress),
+                    "recovery": self._parse_int(recovery),
+                }
+                for ts, stress, recovery in zip(
+                    group["timestamp"].tolist(),
+                    self._column(group, "stress_value"),
+                    self._column(group, "recovery_value"),
                 )
+            ]
 
             # Upsert specifically into Activity
             # Note: We query directly to update just this column to avoid wiping others

@@ -11,7 +11,7 @@ class SleepProcessor(IngestionBase):
     def process_sleep(self, df: pd.DataFrame):
         records = []
         days = self._date_values(df, "day")
-        for (_, row), day_val in zip(df.iterrows(), days):
+        for row, day_val in zip(self._rows(df), days):
             if not day_val:
                 continue
 
@@ -58,8 +58,8 @@ class SleepProcessor(IngestionBase):
         days = self._date_values(df, "day")
         starts = self._datetime_values(df, "bedtime_start")
         ends = self._datetime_values(df, "bedtime_end")
-        for (_, row), day_val, bedtime_start, bedtime_end in zip(
-            df.iterrows(), days, starts, ends
+        for row, day_val, bedtime_start, bedtime_end in zip(
+            self._rows(df), days, starts, ends
         ):
             if pd.isna(row.get("day")):
                 continue

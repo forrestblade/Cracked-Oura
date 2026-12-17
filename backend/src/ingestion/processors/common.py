@@ -21,7 +21,7 @@ class CommonProcessor(IngestionBase):
 
         records = []
         stamps = self._datetime_values(df, "timestamp")
-        for (_, row), ts in zip(df.iterrows(), stamps):
+        for row, ts in zip(self._rows(df), stamps):
             try:
                 bpm = self._parse_int(row.get("bpm"))
                 # timestamp is the primary key: one NULL fails the batch
@@ -45,7 +45,7 @@ class CommonProcessor(IngestionBase):
 
         records = []
         stamps = self._datetime_values(df, "timestamp")
-        for (_, row), ts in zip(df.iterrows(), stamps):
+        for row, ts in zip(self._rows(df), stamps):
             try:
                 skin_temp = self._parse_float(row.get("skin_temp"))
                 if skin_temp is None or ts is None:
@@ -64,7 +64,7 @@ class CommonProcessor(IngestionBase):
     def process_ring_battery(self, df: pd.DataFrame):
         records = []
         stamps = self._datetime_values(df, "timestamp")
-        for (_, row), ts in zip(df.iterrows(), stamps):
+        for row, ts in zip(self._rows(df), stamps):
             try:
                 if ts is None:
                     continue
@@ -82,7 +82,7 @@ class CommonProcessor(IngestionBase):
 
     def process_ring_configuration(self, df: pd.DataFrame):
         records = []
-        for _, row in df.iterrows():
+        for row in self._rows(df):
             try:
                 conf = RingConfiguration(
                     id=self._row_id(row),
@@ -98,8 +98,8 @@ class CommonProcessor(IngestionBase):
 
     def process_tag(self, df: pd.DataFrame):
         records = []
-        for (_, row), start, end in zip(
-            df.iterrows(),
+        for row, start, end in zip(
+            self._rows(df),
             self._datetime_values(df, "start_time"),
             self._datetime_values(df, "end_time"),
         ):
@@ -119,7 +119,7 @@ class CommonProcessor(IngestionBase):
     def process_cardiovascular_age(self, df: pd.DataFrame):
         records = []
         days = self._date_values(df, "day")
-        for (_, row), day in zip(df.iterrows(), days):
+        for row, day in zip(self._rows(df), days):
             try:
                 rec = CardiovascularAge(
                     id=self._row_id(row),
