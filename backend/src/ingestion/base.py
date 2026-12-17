@@ -114,6 +114,7 @@ class IngestionBase:
                 offset = len(header) - len(raw_data_lines[0].split(";"))
 
                 new_rows = []
+                misfits = 0
                 for line in raw_data_lines:
                     line = line.strip()
                     if not line:
@@ -135,7 +136,18 @@ class IngestionBase:
                     else:
                         # Which columns it lacks is not known: shifted,
                         # it raised and failed the whole file.
-                        self._skip()
+                        misfits += 1
+
+                if misfits > len(new_rows):
+                    # The shift is the first row's: a first row cut short
+                    # makes every normal row a misfit. Fail the file, as
+                    # before, rather than store almost nothing.
+                    raise ValueError(
+                        f"{misfits} of {misfits + len(new_rows)} rows do not fit "
+                        f"the first row's {len(header) - offset} of "
+                        f"{len(header)} columns; the first row may be cut short"
+                    )
+                self._skip(misfits)
 
                 df = pd.DataFrame(new_rows, columns=header)
                 self._clean_dataframe(df)

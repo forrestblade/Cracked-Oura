@@ -265,7 +265,8 @@ the columns the first row lacks. A row shorter than the first is read the
 same way, its last columns empty. A row of the header's length is read as
 it is. Any other row (longer than the first but shorter than the header,
 or longer than the header) is left out, since which columns it lacks is
-unknown. A
+unknown. When such rows outnumber the rows read, the first row is likely
+cut short and the file fails instead. A
 value a table can do without but cannot read (a number too large for the
 database, a date before year 1) is stored empty and the row goes in. Two blanks get a default instead: a heart-rate
 row without a source is stored with source `""`, and a workout or

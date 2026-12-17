@@ -119,6 +119,30 @@ def test_read_right_aligned_rows_shorter_than_the_first_are_read_as_before(base,
     assert df["steps"].isna().tolist() == [False, True]
 
 
+
+@pytest.mark.parametrize("name", ["dailyactivity.csv", "sleepmodel.csv"])
+def test_read_right_aligned_file_fails_when_most_rows_misfit_a_cut_first_row(
+        base, tmp_path, name):
+    """The shift comes from the first row. When that row is cut short, every
+    normal row is longer than it but shorter than the header and was left
+    out, so the import answered success with nothing stored. When the rows
+    left out outnumber the rows read the file fails, as it did before
+    854a7a9, and the error says why."""
+    normal = "".join(f"2026-01-0{d};8{d};{d}00\n" for d in range(2, 10))
+    p = write(tmp_path / name, "id;contributors;day;score;steps\n2026-01-01;80\n" + normal)
+    with pytest.raises(ValueError, match="8 of 9 rows"):
+        base._read_csv_robust(str(p))
+    assert base.skipped_rows == 0
+
+
+def test_read_right_aligned_file_with_as_many_misfits_as_rows_read_goes_in(base, tmp_path):
+    p = write(tmp_path / "dailyactivity.csv",
+              "id;contributors;day;score;steps\n2026-01-01;80;100\n"
+              "x;2026-01-02;81;200\n")
+    df = base._read_csv_robust(str(p))
+    assert df["day"].tolist() == ["2026-01-01"]
+    assert base.skipped_rows == 1
+
 # --- value parsers -------------------------------------------------------------
 
 @pytest.mark.parametrize("val, expected", [

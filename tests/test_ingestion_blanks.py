@@ -15,7 +15,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from backend.src import models
-from backend.src.ingestion.manager import OuraParser
+from backend.src.ingestion.manager import IngestionError, OuraParser
 
 
 @pytest.fixture
@@ -201,6 +201,27 @@ def test_a_right_aligned_file_with_a_misfit_row_goes_in(session, tmp_path):
     assert got == {date(2026, 1, 1): 28800, date(2026, 1, 2): 27000}
     assert parser.skipped == {"dailyactivity.csv": 1, "sleepmodel.csv": 1}
 
+
+
+CUT_FIRST_ROW = {
+    "dailyactivity.csv": ("id;contributors;day;score;steps\n2026-01-01;80\n", "2026-01-0{d};8{d};{d}00\n",
+                          models.Activity),
+    "sleepmodel.csv": ("id;contributors;day;bedtime_start;time_in_bed\n2026-01-01;x\n",
+                       "2026-01-0{d};2026-01-0{d}T00:00:00+00:00;2{d}000\n", models.SleepSession),
+}
+
+
+@pytest.mark.parametrize("name", list(CUT_FIRST_ROW))
+def test_a_right_aligned_file_whose_cut_first_row_misfits_most_rows_fails(session, tmp_path, name):
+    """A first row cut short made every normal row a misfit: nothing stored,
+    every row counted, and the import answered success. Now the file is
+    named as failed and nothing of it is kept."""
+    head, line, model = CUT_FIRST_ROW[name]
+    with pytest.raises(IngestionError) as err:
+        ingest(session, tmp_path, {name: head + "".join(line.format(d=d) for d in range(2, 6))})
+    assert list(err.value.failures) == [name]
+    assert "4 of 5 rows" in str(err.value)
+    assert rows(session, model) == []
 
 # --- dailycardiovascularage.csv: day -------------------------------------------
 
