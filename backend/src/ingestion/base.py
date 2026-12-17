@@ -213,6 +213,16 @@ class IngestionBase:
                 continue
             yield pd.Series(arr, index=df.columns)
 
+    def _record(self, model: Type[Base], **values: Any) -> dict:
+        """The dict _upsert made of model(**values): every column in table
+        order, None where not given. Building the model object first cost
+        about as much as the rest of the import."""
+        table = model.__table__
+        unknown = set(values) - set(table.columns.keys())
+        if unknown:
+            raise TypeError(f"{model.__name__} has no column {sorted(unknown)}")
+        return {c.name: values.get(c.name) for c in table.columns}
+
     def _column(self, df: pd.DataFrame, col: str) -> list:
         """df[col] as a list, or Nones when there is no such column (what
         row.get(col) gives)."""

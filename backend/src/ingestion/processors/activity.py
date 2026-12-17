@@ -32,7 +32,8 @@ class ActivityProcessor(IngestionBase):
                 # Start time for daily sequences is midnight
                 day_start = datetime.combine(day_val, datetime.min.time())
 
-                rec = Activity(
+                rec = self._record(
+                    Activity,
                     id=self._row_id(row),
                     day=day_val,
                     score=self._parse_int(row.get("score")),
@@ -97,7 +98,8 @@ class ActivityProcessor(IngestionBase):
             self._datetime_values(df, "end_datetime"),
         ):
             try:
-                workout = Workout(
+                workout = self._record(
+                    Workout,
                     id=self._row_id(row),
                     day=day,
                     start_time=start,
@@ -129,7 +131,8 @@ class ActivityProcessor(IngestionBase):
             self._datetime_values(df, "end_datetime"),
         ):
             try:
-                session = Meditation(
+                session = self._record(
+                    Meditation,
                     id=self._row_id(row),
                     day=day,
                     start_time=start,

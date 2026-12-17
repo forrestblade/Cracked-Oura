@@ -10,7 +10,7 @@ from datetime import date, datetime
 import numpy as np
 import pandas as pd
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from backend.src import models
@@ -131,7 +131,7 @@ EXPORT = {
 }
 
 
-def test_an_export_imports_without_a_series_per_row(tmp_path, monkeypatch):
+def test_an_export_imports_without_a_series_or_model_object_per_row(tmp_path, monkeypatch):
     for name, text in EXPORT.items():
         write(tmp_path / name, text)
     calls = []
@@ -142,11 +142,28 @@ def test_an_export_imports_without_a_series_per_row(tmp_path, monkeypatch):
         return real(self)
 
     monkeypatch.setattr(pd.DataFrame, "iterrows", counted)
+    inits: dict = {}
+
+    def count_init(target, args, kwargs):
+        name = type(target).__name__
+        inits[name] = inits.get(name, 0) + 1
+
+    event.listen(models.Base, "init", count_init, propagate=True)
+    try:
+        _import(tmp_path)
+    finally:
+        event.remove(models.Base, "init", count_init)
+    assert calls == []
+    # rows go to the database as plain dicts; the one model object is the
+    # placeholder Activity daytime stress makes for a day with no activity
+    assert inits == {"Activity": 1}
+
+
+def _import(tmp_path):
     engine = create_engine("sqlite://")
     models.Base.metadata.create_all(engine)
     session = sessionmaker(bind=engine)()
     OuraParser(session).parse_directory(str(tmp_path))
-    assert calls == []
     # every file went in
     for model in (models.Sleep, models.Readiness, models.Activity, models.Resilience,
                   models.SleepSession, models.Workout, models.Meditation,
@@ -164,3 +181,31 @@ def test_row_id_of_a_blank_id_row_is_unchanged(value):
     (_, want), = df.iterrows()
     (got,) = base._rows(df)
     assert base._row_id(got) == base._row_id(want)
+
+
+RECORDS = [
+    (models.HeartRate, dict(timestamp=datetime(2026, 1, 1), bpm=55, source="rest")),
+    (models.Temperature, dict(timestamp=datetime(2026, 1, 1), skin_temp=33.5)),
+    (models.RingBattery, dict(timestamp=datetime(2026, 1, 1), level=87, charging=False)),
+    (models.Sleep, dict(id="S", day=date(2026, 1, 1), score=None, contributors={"a": 1})),
+    (models.Workout, dict(id="W", day=date(2026, 1, 1), activity=float("nan"))),
+    (models.Tag, dict()),
+]
+
+
+@pytest.mark.parametrize("model, kw", RECORDS)
+def test_record_is_what_the_model_object_gave(model, kw):
+    """_upsert turned each model object into a dict of every column; _record
+    makes that dict without the object."""
+    obj = model(**kw)
+    want = {c.name: getattr(obj, c.name) for c in model.__table__.columns}
+    got = IngestionBase(None)._record(model, **kw)
+    assert list(got) == list(want)
+    assert all(map(same, got.values(), want.values()))
+
+
+def test_record_refuses_a_name_the_model_has_not():
+    with pytest.raises(TypeError):
+        models.HeartRate(timestamp=datetime(2026, 1, 1), bmp=55)
+    with pytest.raises(TypeError):
+        IngestionBase(None)._record(models.HeartRate, timestamp=datetime(2026, 1, 1), bmp=55)

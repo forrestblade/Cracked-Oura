@@ -20,7 +20,8 @@ class ReadinessProcessor(IngestionBase):
 
             contributors = self._parse_json_col(row.get("contributors")) or {}
 
-            rec = Readiness(
+            rec = self._record(
+                Readiness,
                 id=self._row_id(row),
                 day=day_val,
                 score=self._parse_int(row.get("score")),
@@ -50,7 +51,8 @@ class ReadinessProcessor(IngestionBase):
 
                 contributors = self._parse_json_col(row.get("contributors"))
 
-                rec = Resilience(
+                rec = self._record(
+                    Resilience,
                     id=self._row_id(row),
                     day=day_val,
                     level=row.get("level"),

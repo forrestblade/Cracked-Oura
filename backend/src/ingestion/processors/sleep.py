@@ -32,7 +32,8 @@ class SleepProcessor(IngestionBase):
 
             breathing_index = self._parse_int(row.get("breathing_disturbance_index"))
 
-            rec = Sleep(
+            rec = self._record(
+                Sleep,
                 id=self._row_id(row),
                 day=day_val,
                 score=self._parse_int(row.get("score")),
@@ -72,7 +73,8 @@ class SleepProcessor(IngestionBase):
                 if not bedtime_start:
                     continue
 
-                sleep = SleepSession(
+                sleep = self._record(
+                    SleepSession,
                     id=self._row_id(row),
                     day=day_val,
                     start_time=bedtime_start,

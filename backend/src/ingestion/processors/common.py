@@ -27,7 +27,8 @@ class CommonProcessor(IngestionBase):
                 # timestamp is the primary key: one NULL fails the batch
                 if bpm is None or ts is None:
                     continue
-                hr = HeartRate(
+                hr = self._record(
+                    HeartRate,
                     timestamp=ts,
                     bpm=bpm,
                     source=row.get("source") or "",
@@ -51,7 +52,8 @@ class CommonProcessor(IngestionBase):
                 if skin_temp is None or ts is None:
                     continue
 
-                temp = Temperature(
+                temp = self._record(
+                    Temperature,
                     timestamp=ts,
                     skin_temp=skin_temp,
                 )
@@ -68,7 +70,8 @@ class CommonProcessor(IngestionBase):
             try:
                 if ts is None:
                     continue
-                batt = RingBattery(
+                batt = self._record(
+                    RingBattery,
                     timestamp=ts,
                     level=self._parse_int(row.get("level")),
                     charging=bool(self._parse_int(row.get("charging"))),
@@ -84,7 +87,8 @@ class CommonProcessor(IngestionBase):
         records = []
         for row in self._rows(df):
             try:
-                conf = RingConfiguration(
+                conf = self._record(
+                    RingConfiguration,
                     id=self._row_id(row),
                     firmware_version=row.get("firmware_version"),
                     size=self._parse_int(row.get("size")),
@@ -104,7 +108,8 @@ class CommonProcessor(IngestionBase):
             self._datetime_values(df, "end_time"),
         ):
             try:
-                tag = Tag(
+                tag = self._record(
+                    Tag,
                     id=self._row_id(row),
                     start_time=start,
                     end_time=end,
@@ -121,7 +126,8 @@ class CommonProcessor(IngestionBase):
         days = self._date_values(df, "day")
         for row, day in zip(self._rows(df), days):
             try:
-                rec = CardiovascularAge(
+                rec = self._record(
+                    CardiovascularAge,
                     id=self._row_id(row),
                     day=day,
                     vascular_age=self._parse_int(row.get("vascular_age")),
