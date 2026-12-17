@@ -10,6 +10,8 @@ __pycache__/
 *.py[cod]
 *$py.class
 venv/
+# a venv linked in from another worktree is a file, which venv/ misses
+backend/venv
 .venv/
 .pytest_cache/
 *.sqlite
