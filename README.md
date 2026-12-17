@@ -267,7 +267,10 @@ kept (rows from an earlier import keep their values). Some files are stored
 merged, one row per day: `dailysleep.csv` with `sleeptime.csv` and
 `dailyspo2.csv`, `dailyreadiness.csv` with `dailystress.csv`. When one file
 of such a group cannot be read, the others wait too and are named in the
-error, so the days already stored keep every column.
+error, so the days already stored keep every column. `daytimestress.csv`
+fills the stress readings of the days `dailyactivity.csv` gives; importing
+`dailyactivity.csv` leaves a stored day's readings as they are, so the two
+go in apart and a failed `daytimestress.csv` blanks none of them.
 
 Importing the same export again adds nothing: each row has an id and is
 updated in place. A row the export gives without an id (a line one field

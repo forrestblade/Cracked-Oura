@@ -6,7 +6,7 @@ import os
 import re
 import logging
 from datetime import datetime, date, timedelta
-from typing import Iterator, List, Any, Type, Optional
+from typing import Iterator, List, Any, Type, Optional, Sequence
 from sqlalchemy.orm import Session
 from sqlalchemy.dialects.sqlite import insert
 from backend.src.models import Base
@@ -143,16 +143,23 @@ class IngestionBase:
         for col in df.columns:
             df[col] = df[col].apply(lambda x: x.strip('"') if isinstance(x, str) else x)
 
-    def _upsert(self, model: Type[Base], data: List[Any], index_elements: List[str]):
+    def _upsert(
+        self,
+        model: Type[Base],
+        data: List[Any],
+        index_elements: List[str],
+        keep: Sequence[str] = (),
+    ):
         """
         Generic SQLite upsert (INSERT ... ON CONFLICT DO UPDATE), one row per
         execution (executemany), committed. A single multi-row INSERT binds a
         variable per column per row and fails past SQLite's limit (32,766 by
-        default: 1,261 days of Activity).
+        default: 1,261 days of Activity). A row already stored keeps its
+        values in the keep columns; a new row gets what data gives.
         """
         if not data:
             return
-        self._in_one_transaction(model, data, index_elements, len(data))
+        self._in_one_transaction(model, data, index_elements, len(data), keep)
 
     def _batch_upsert(
         self,
@@ -169,13 +176,13 @@ class IngestionBase:
         logger.info(f"Upserting {len(data)} records into {model.__tablename__}...")
         self._in_one_transaction(model, data, index_elements, batch_size)
 
-    def _in_one_transaction(self, model, data, index_elements, batch_size):
+    def _in_one_transaction(self, model, data, index_elements, batch_size, keep=()):
         """Upserts data batch_size rows an execution, then commits; on any
         error rolls all of it back (no write lock left on the file) and
         raises."""
         try:
             for i in range(0, len(data), batch_size):
-                self._execute_upsert(model, data[i : i + batch_size], index_elements)
+                self._execute_upsert(model, data[i : i + batch_size], index_elements, keep)
             self.session.commit()
         except Exception as e:
             self.session.rollback()
@@ -183,8 +190,9 @@ class IngestionBase:
             logger.debug(f"First record sample: {data[0]}")
             raise e
 
-    def _execute_upsert(self, model, data, index_elements):
-        """The upsert statement for data, run without committing."""
+    def _execute_upsert(self, model, data, index_elements, keep=()):
+        """The upsert statement for data, run without committing. On a
+        conflict it sets every column but the index and keep ones."""
         # Convert ORM objects to dicts if needed
         if isinstance(data[0], model):
             data = [
@@ -196,7 +204,9 @@ class IngestionBase:
 
         # Columns to update on conflict (all except the index/primary key)
         update_dict = {
-            col.name: col for col in stmt.excluded if col.name not in index_elements
+            col.name: col
+            for col in stmt.excluded
+            if col.name not in index_elements and col.name not in keep
         }
 
         if update_dict:

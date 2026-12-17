@@ -285,7 +285,7 @@ def test_batch_upsert_splits_large_inputs(session, monkeypatch):
     sizes = []
     upsert = b._execute_upsert
     monkeypatch.setattr(b, "_execute_upsert",
-                        lambda m, d, i: (sizes.append(len(d)), upsert(m, d, i)))
+                        lambda m, d, i, k: (sizes.append(len(d)), upsert(m, d, i, k)))
     data = [models.HeartRate(timestamp=datetime(2026, 1, 1, 0, 0, i),
                              bpm=60, source="") for i in range(25)]
     b._batch_upsert(models.HeartRate, data, ["timestamp"], batch_size=10)
@@ -661,14 +661,19 @@ GOOD_GROUPS = {
     "dailyreadiness.csv": "id;day;score\nR;2026-01-01;70\n",
     "dailystress.csv": "id;day;stress_high;recovery_high;day_summary\n"
                        "X;2026-01-01;3600;1800;normal\n",
+    "dailyactivity.csv": "id;day;score;steps\nA;2026-01-01;77;5000\n",
+    "daytimestress.csv": "timestamp;stress_value;recovery_value\n"
+                         "2026-01-01T12:00:00;40;10\n",
 }
+STRESS = [{"timestamp": "2026-01-01T12:00:00", "stress": 40, "recovery": 10}]
 
 
 def sleep_and_readiness(session):
     session.expire_all()
     return ([(s.score, s.recommendation, s.status, s.average_spo2,
               s.breathing_disturbance_index) for s in rows(session, models.Sleep)],
-            [(r.score, r.stress_high, r.day_summary) for r in rows(session, models.Readiness)])
+            [(r.score, r.stress_high, r.day_summary) for r in rows(session, models.Readiness)],
+            [(a.score, a.steps, a.stress) for a in rows(session, models.Activity)])
 
 
 @pytest.mark.parametrize("bad, waits", [
@@ -677,6 +682,8 @@ def sleep_and_readiness(session):
     ("dailysleep.csv", None),
     ("dailystress.csv", "dailyreadiness.csv"),
     ("dailyreadiness.csv", None),
+    ("daytimestress.csv", None),
+    ("dailyactivity.csv", None),
 ])
 def test_an_unreadable_file_of_a_merge_keeps_what_its_partners_stored(
         session, tmp_path, bad, waits):
@@ -684,12 +691,17 @@ def test_an_unreadable_file_of_a_merge_keeps_what_its_partners_stored(
     dailyreadiness.csv with dailystress.csv, one row per day. When one of
     them could not be read the rest went in alone, and the upsert set the
     missing file's columns to NULL on every day stored before. Now the
-    whole group waits; the error names every file of it that was held."""
+    whole group waits; the error names every file of it that was held.
+    daytimestress.csv fills the stress column of dailyactivity.csv's rows;
+    the activity upsert set it to NULL first, so an unreadable
+    daytimestress.csv blanked every stored day's readings. Now the upsert
+    leaves stress alone and dailyactivity.csv need not wait."""
     for name, text in GOOD_GROUPS.items():
         write(tmp_path / name, text)
     OuraParser(session).parse_directory(str(tmp_path))
     before = sleep_and_readiness(session)
-    assert before == ([(80, "earlier", "ok", 97.5, 3)], [(70, 3600, "normal")])
+    assert before == ([(80, "earlier", "ok", 97.5, 3)], [(70, 3600, "normal")],
+                      [(77, 5000, STRESS)])
 
     (tmp_path / bad).write_bytes(b"id;day;score\nB;2026-01-01;\xff\xfe\n")
     with pytest.raises(IngestionError) as err:

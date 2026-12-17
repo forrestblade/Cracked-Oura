@@ -85,7 +85,10 @@ class ActivityProcessor(IngestionBase):
                 self._skip()
                 continue
 
-        self._upsert(Activity, records, ["day"])
+        # stress comes from daytimestress.csv, which process_stress merges
+        # in after this: a stored day keeps its readings, so a
+        # daytimestress.csv that fails or is missing blanks none of them.
+        self._upsert(Activity, records, ["day"], keep=["stress"])
 
     def process_workout(self, file_path: str):
         df = self._read_csv_robust(file_path)
