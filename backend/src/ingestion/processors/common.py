@@ -72,13 +72,15 @@ class CommonProcessor(IngestionBase):
         stamps = self._datetime_values(df, "timestamp")
         for row, ts in zip(self._rows(df), stamps):
             try:
-                if ts is None:
+                level = self._parse_int(row.get("level"))
+                # level is NOT NULL: one blank failed the whole file
+                if ts is None or level is None:
                     self._skip()
                     continue
                 batt = self._record(
                     RingBattery,
                     timestamp=ts,
-                    level=self._parse_int(row.get("level")),
+                    level=level,
                     charging=bool(self._parse_int(row.get("charging"))),
                     in_charger=bool(self._parse_int(row.get("in_charger"))),
                 )

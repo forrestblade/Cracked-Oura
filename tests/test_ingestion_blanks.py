@@ -100,3 +100,19 @@ def test_a_temperature_row_without_a_reading_is_left_out(session, tmp_path):
                            f"{stamp(15)};33.4\n"})
     assert [r.skin_temp for r in rows(session, models.Temperature)] == [33.1, 33.4]
     assert parser.skipped == {"temperature.csv": 2}
+
+
+# --- ringbatterylevel.csv: level -----------------------------------------------
+
+def test_a_battery_row_without_a_level_is_left_out(session, tmp_path):
+    """Skip: a made-up level would draw a false battery curve."""
+    parser = ingest(session, tmp_path, {
+        "ringbatterylevel.csv": "timestamp;level;charging;in_charger\n"
+                                f"{stamp(0)};80;0;0\n"
+                                f"{stamp(5)};;1;1\n"   # empty field
+                                f"{stamp(10)}\n"       # row cut short
+                                f"{stamp(15)};79;1;0\n"})
+    got = [(r.level, r.charging, r.in_charger)
+           for r in rows(session, models.RingBattery)]
+    assert got == [(80, False, False), (79, True, False)]
+    assert parser.skipped == {"ringbatterylevel.csv": 2}
