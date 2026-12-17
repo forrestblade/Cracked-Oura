@@ -281,9 +281,12 @@ its own text, so it keeps that id; identical lines of that kind are stored
 once. Older versions gave a random id at every import to lines one field
 short, and to blank-id rows of `dailysleep.csv`, `dailyreadiness.csv`,
 `dailyactivity.csv` and `dailyresilience.csv`. So the first import with this
-version into a database an older version filled adds those rows once more
-under their new ids; the copies with the old random ids stay until deleted,
-and imports after that add nothing.
+version into a database an older version filled gives those rows their new
+ids. The daily tables hold one row per day, so there the stored day is
+updated in place and only its id changes. The tables keyed by id (workouts,
+meditation sessions, tags, sleep periods, ring configuration) add those rows
+once more, and the copies with the old random ids stay until deleted.
+Imports after that add nothing.
 
 To run the backend alone, without Electron:
 
