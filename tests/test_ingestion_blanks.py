@@ -71,3 +71,18 @@ def test_the_count_is_for_the_last_import_only(session, tmp_path):
     parser.parse_directory(str(tmp_path))
     parser.parse_directory(str(tmp_path))
     assert parser.skipped == {"heartrate.csv": 1}
+
+
+# --- heartrate.csv: source ---------------------------------------------------------
+
+def test_heart_rate_without_a_source_keeps_the_beat(session, tmp_path):
+    """Default: a blank source is stored as "", as a file without the
+    column already was; the beat itself is real."""
+    parser = ingest(session, tmp_path, {
+        "heartrate.csv": "timestamp;bpm;source\n"
+                         f"{stamp(0)};60;awake\n"
+                         f"{stamp(5)};61;\n"           # empty field
+                         f"{stamp(10)};62\n"})         # row cut short: NaN
+    got = {(r.bpm, r.source) for r in rows(session, models.HeartRate)}
+    assert got == {(60, "awake"), (61, ""), (62, "")}
+    assert parser.skipped == {}

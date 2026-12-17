@@ -32,7 +32,7 @@ class CommonProcessor(IngestionBase):
                     HeartRate,
                     timestamp=ts,
                     bpm=bpm,
-                    source=row.get("source") or "",
+                    source=self._text(row.get("source")) or "",
                 )
                 records.append(hr)
             except Exception:

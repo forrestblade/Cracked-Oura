@@ -248,6 +248,13 @@ class IngestionBase:
         content = "|".join("" if v is None else str(v) for v in row.tolist())
         return str(uuid.uuid5(uuid.NAMESPACE_OID, content))
 
+    def _text(self, val):
+        """val, or None when the cell is blank: None, or the NaN pandas 3
+        puts in a row cut short (NaN is truthy, so `or ""` kept it)."""
+        if val is None or (isinstance(val, float) and val != val):
+            return None
+        return val
+
     def _parse_json_col(self, val):
         if pd.isna(val) or val == "" or val == "null":
             return None
