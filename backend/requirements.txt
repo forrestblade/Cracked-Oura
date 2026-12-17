@@ -2,7 +2,9 @@
 fastapi
 uvicorn[standard]
 sqlalchemy
-pandas
+# Ids of blank-id rows depend on how pandas reads a row cut short; a new
+# major version can change them (tests/test_ingestion_ids.py).
+pandas>=3,<4
 python-multipart
 httpx
 requests
