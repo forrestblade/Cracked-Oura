@@ -26,6 +26,10 @@ class IngestionError(Exception):
         )
 
 
+class HeldBack(Exception):
+    """A file not imported because a file it is merged with failed."""
+
+
 class OuraParser(IngestionBase):
     def __init__(self, session: Session):
         super().__init__(session)
@@ -104,17 +108,35 @@ class OuraParser(IngestionBase):
                 logger.error(f"Could not import {filename}: {e!r}")
                 failures[filename] = e
 
-        self._parse_files(dir_path, read, run)
+        def held(*group):
+            """True when a file of group failed to read. The group is stored
+            merged, one row per day, so a part alone would set the missing
+            file's columns to NULL on every stored day: hold the rest back
+            and name each one that exists."""
+            bad = [name for name in group if name in failures]
+            if not bad:
+                return False
+            for name in group:
+                if name not in failures and os.path.exists(os.path.join(dir_path, name)):
+                    failures[name] = HeldBack(
+                        f"not imported: it is stored merged with {', '.join(bad)}"
+                    )
+            return True
+
+        self._parse_files(dir_path, read, run, held)
         if failures:
             raise IngestionError(failures)
 
-    def _parse_files(self, dir_path, read, run):
+    def _parse_files(self, dir_path, read, run, held):
 
         # --- 1. Sleep Data ---
         # Merge dailysleep.csv + sleeptime.csv + dailyspo2.csv
         sleep_df = read("dailysleep.csv")
         sleeptime_df = read("sleeptime.csv")
         spo2_df = read("dailyspo2.csv")
+
+        if held("dailysleep.csv", "sleeptime.csv", "dailyspo2.csv"):
+            sleep_df = sleeptime_df = spo2_df = None
 
         merged_sleep = sleep_df
 
@@ -154,6 +176,8 @@ class OuraParser(IngestionBase):
         # Merge dailyreadiness.csv + dailystress.csv
         readiness_df = read("dailyreadiness.csv")
         stress_df = read("dailystress.csv")
+        if held("dailyreadiness.csv", "dailystress.csv"):
+            readiness_df = stress_df = None
 
         readiness = self.readiness_processor.process_readiness
         if readiness_df is not None and not readiness_df.empty:

@@ -622,14 +622,62 @@ def test_one_unreadable_file_does_not_drop_the_files_after_it(session, tmp_path)
     with pytest.raises(Exception) as err:
         OuraParser(session).parse_directory(str(tmp_path))
     assert "sleeptime.csv" in str(err.value) and "workout.csv" in str(err.value)
-    assert "dailysleep.csv" not in str(err.value)
-    assert [s.score for s in rows(session, models.Sleep)] == [80]
+    # dailysleep.csv merges with sleeptime.csv, so it waits for it.
+    assert "dailysleep.csv" in str(err.value)
+    assert rows(session, models.Sleep) == []
     assert [r.score for r in rows(session, models.Readiness)] == [70]
     assert [a.score for a in rows(session, models.Activity)] == [60]
     assert [m.type for m in rows(session, models.Meditation)] == ["breath"]
     assert [h.bpm for h in rows(session, models.HeartRate)] == [60]
     assert [b.level for b in rows(session, models.RingBattery)] == [87]
     assert rows(session, models.Workout) == []
+
+
+GOOD_GROUPS = {
+    "dailysleep.csv": "id;day;score\nS;2026-01-01;80\n",
+    "sleeptime.csv": "id;day;recommendation;status\nT;2026-01-01;earlier;ok\n",
+    "dailyspo2.csv": 'id;day;spo2_percentage;breathing_disturbance_index\n'
+                     'P;2026-01-01;{""average"": 97.5};3\n',
+    "dailyreadiness.csv": "id;day;score\nR;2026-01-01;70\n",
+    "dailystress.csv": "id;day;stress_high;recovery_high;day_summary\n"
+                       "X;2026-01-01;3600;1800;normal\n",
+}
+
+
+def sleep_and_readiness(session):
+    session.expire_all()
+    return ([(s.score, s.recommendation, s.status, s.average_spo2,
+              s.breathing_disturbance_index) for s in rows(session, models.Sleep)],
+            [(r.score, r.stress_high, r.day_summary) for r in rows(session, models.Readiness)])
+
+
+@pytest.mark.parametrize("bad, waits", [
+    ("sleeptime.csv", "dailysleep.csv"),
+    ("dailyspo2.csv", "dailysleep.csv"),
+    ("dailysleep.csv", None),
+    ("dailystress.csv", "dailyreadiness.csv"),
+    ("dailyreadiness.csv", None),
+])
+def test_an_unreadable_file_of_a_merge_keeps_what_its_partners_stored(
+        session, tmp_path, bad, waits):
+    """dailysleep.csv is stored merged with sleeptime.csv and dailyspo2.csv,
+    dailyreadiness.csv with dailystress.csv, one row per day. When one of
+    them could not be read the rest went in alone, and the upsert set the
+    missing file's columns to NULL on every day stored before. Now the
+    whole group waits; the error names every file of it that was held."""
+    for name, text in GOOD_GROUPS.items():
+        write(tmp_path / name, text)
+    OuraParser(session).parse_directory(str(tmp_path))
+    before = sleep_and_readiness(session)
+    assert before == ([(80, "earlier", "ok", 97.5, 3)], [(70, 3600, "normal")])
+
+    (tmp_path / bad).write_bytes(b"id;day;score\nB;2026-01-01;\xff\xfe\n")
+    with pytest.raises(IngestionError) as err:
+        OuraParser(session).parse_directory(str(tmp_path))
+    assert bad in err.value.failures
+    if waits:
+        assert waits in err.value.failures and bad in str(err.value.failures[waits])
+    assert sleep_and_readiness(session) == before
 
 
 def test_a_processor_that_fails_midway_leaves_nothing_pending(session, tmp_path, monkeypatch):

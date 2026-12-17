@@ -263,7 +263,11 @@ row without a source is stored with source `""`, and a workout or
 meditation session without a day takes the local date of its start (it is
 left out only when the start is blank too). The rest of the file still goes
 in; a file that fails anyway is named in the error, and nothing of it is
-kept (rows from an earlier import keep their values).
+kept (rows from an earlier import keep their values). Some files are stored
+merged, one row per day: `dailysleep.csv` with `sleeptime.csv` and
+`dailyspo2.csv`, `dailyreadiness.csv` with `dailystress.csv`. When one file
+of such a group cannot be read, the others wait too and are named in the
+error, so the days already stored keep every column.
 
 To run the backend alone, without Electron:
 
