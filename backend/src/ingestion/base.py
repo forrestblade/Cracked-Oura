@@ -133,47 +133,13 @@ class IngestionBase:
     def _upsert(self, model: Type[Base], data: List[Any], index_elements: List[str]):
         """
         Generic SQLite upsert (INSERT ... ON CONFLICT DO UPDATE), one row per
-        execution (executemany). A single multi-row INSERT binds a variable
-        per column per row and fails past SQLite's limit (32,766 by default:
-        1,261 days of Activity).
+        execution (executemany), committed. A single multi-row INSERT binds a
+        variable per column per row and fails past SQLite's limit (32,766 by
+        default: 1,261 days of Activity).
         """
         if not data:
             return
-
-        # Convert ORM objects to dicts if needed
-        if isinstance(data[0], model):
-            clean_data = []
-            for obj in data:
-                row_dict = {}
-                for col in model.__table__.columns:
-                    val = getattr(obj, col.name)
-                    row_dict[col.name] = val
-                clean_data.append(row_dict)
-            data = clean_data
-
-        try:
-            stmt = insert(model)
-
-            # Columns to update on conflict (all except the index/primary key)
-            update_dict = {
-                col.name: col for col in stmt.excluded if col.name not in index_elements
-            }
-
-            if update_dict:
-                stmt = stmt.on_conflict_do_update(
-                    index_elements=index_elements, set_=update_dict
-                )
-            else:
-                stmt = stmt.on_conflict_do_nothing(index_elements=index_elements)
-
-            self.session.connection().execute(stmt, data)
-            self.session.commit()
-        except Exception as e:
-            self.session.rollback()
-            logger.error(f"Error in _upsert for {model.__tablename__}: {e}")
-            if data:
-                logger.debug(f"First record sample: {data[0]}")
-            raise e
+        self._in_one_transaction(model, data, index_elements, len(data))
 
     def _batch_upsert(
         self,
@@ -182,16 +148,52 @@ class IngestionBase:
         index_elements: List[str],
         batch_size=1000,
     ):
-        """_upsert in batches, each committed on its own, with a log line."""
+        """_upsert in batches, with a log line. The batches share one
+        transaction: a file goes in whole or not at all, so a file named
+        as failed left nothing of itself behind."""
         if not data:
             return
+        logger.info(f"Upserting {len(data)} records into {model.__tablename__}...")
+        self._in_one_transaction(model, data, index_elements, batch_size)
 
-        total_records = len(data)
-        logger.info(f"Upserting {total_records} records into {model.__tablename__}...")
+    def _in_one_transaction(self, model, data, index_elements, batch_size):
+        """Upserts data batch_size rows an execution, then commits; on any
+        error rolls all of it back (no write lock left on the file) and
+        raises."""
+        try:
+            for i in range(0, len(data), batch_size):
+                self._execute_upsert(model, data[i : i + batch_size], index_elements)
+            self.session.commit()
+        except Exception as e:
+            self.session.rollback()
+            logger.error(f"Error in _upsert for {model.__tablename__}: {e}")
+            logger.debug(f"First record sample: {data[0]}")
+            raise e
 
-        for i in range(0, total_records, batch_size):
-            batch = data[i : i + batch_size]
-            self._upsert(model, batch, index_elements)
+    def _execute_upsert(self, model, data, index_elements):
+        """The upsert statement for data, run without committing."""
+        # Convert ORM objects to dicts if needed
+        if isinstance(data[0], model):
+            data = [
+                {col.name: getattr(obj, col.name) for col in model.__table__.columns}
+                for obj in data
+            ]
+
+        stmt = insert(model)
+
+        # Columns to update on conflict (all except the index/primary key)
+        update_dict = {
+            col.name: col for col in stmt.excluded if col.name not in index_elements
+        }
+
+        if update_dict:
+            stmt = stmt.on_conflict_do_update(
+                index_elements=index_elements, set_=update_dict
+            )
+        else:
+            stmt = stmt.on_conflict_do_nothing(index_elements=index_elements)
+
+        self.session.connection().execute(stmt, data)
 
     def _rows(self, df: pd.DataFrame) -> Iterator[Any]:
         """The rows of df with the values iterrows gives, in order. iterrows

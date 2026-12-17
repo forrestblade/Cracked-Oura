@@ -8,11 +8,12 @@ from datetime import date, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine, event, func, select
+from sqlalchemy import text as sa_text
 from sqlalchemy.orm import sessionmaker
 
 from backend.src import models
 from backend.src.ingestion.base import IngestionBase
-from backend.src.ingestion.manager import OuraParser
+from backend.src.ingestion.manager import IngestionError, OuraParser
 
 
 @pytest.fixture
@@ -282,8 +283,9 @@ def test_batch_upsert_splits_large_inputs(session, monkeypatch):
     # passed just the same without any split).
     b = IngestionBase(session)
     sizes = []
-    upsert = b._upsert
-    monkeypatch.setattr(b, "_upsert", lambda m, d, i: (sizes.append(len(d)), upsert(m, d, i)))
+    upsert = b._execute_upsert
+    monkeypatch.setattr(b, "_execute_upsert",
+                        lambda m, d, i: (sizes.append(len(d)), upsert(m, d, i)))
     data = [models.HeartRate(timestamp=datetime(2026, 1, 1, 0, 0, i),
                              bpm=60, source="") for i in range(25)]
     b._batch_upsert(models.HeartRate, data, ["timestamp"], batch_size=10)
@@ -558,6 +560,39 @@ def test_failed_upsert_rolls_back_and_raises(session):
     b._upsert(models.HeartRate, [models.HeartRate(timestamp=datetime(2026, 1, 1),
                                                   bpm=60, source="")], ["timestamp"])
     assert len(rows(session, models.HeartRate)) == 1
+
+
+@pytest.mark.parametrize("filename, table, line", [
+    ("heartrate.csv", "heart_rate", "{ts};{v};rest"),
+    ("temperature.csv", "temperature", "{ts};{v}"),
+])
+def test_a_file_that_fails_part_way_changes_nothing(session, tmp_path, filename, table, line):
+    """These files go in 1,000 rows a batch. Each batch was committed on
+    its own, so a batch that failed left the ones before it in while the
+    error said the file could not be imported. Now the file goes in whole
+    or not at all, and rows from an earlier import keep their values."""
+    header = {"heartrate.csv": "timestamp;bpm;source",
+              "temperature.csv": "timestamp;skin_temp"}[filename]
+    model = {"heartrate.csv": models.HeartRate, "temperature.csv": models.Temperature}[filename]
+    value = {"heartrate.csv": "bpm", "temperature.csv": "skin_temp"}[filename]
+    start = datetime(2026, 1, 1)
+
+    def text(values):
+        return "\n".join([header] + [
+            line.format(ts=(start + timedelta(minutes=i)).isoformat(), v=v)
+            for i, v in enumerate(values)]) + "\n"
+
+    write(tmp_path / filename, text([50]))
+    OuraParser(session).parse_directory(str(tmp_path))
+    # The database turns down one row in the second batch.
+    session.execute(sa_text(
+        f"CREATE TRIGGER no99 BEFORE INSERT ON {table} WHEN NEW.{value} = 99 "
+        "BEGIN SELECT RAISE(ABORT, 'turned down'); END"))
+    session.commit()
+    write(tmp_path / filename, text([60] * 1200 + [99] + [60] * 10))
+    with pytest.raises(IngestionError, match=filename):
+        OuraParser(session).parse_directory(str(tmp_path))
+    assert [getattr(r, value) for r in rows(session, model)] == [50]
 
 
 def test_a_literal_nan_id_is_treated_as_blank(session, tmp_path):

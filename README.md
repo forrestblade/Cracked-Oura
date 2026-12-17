@@ -262,7 +262,8 @@ and a row that does not parse at all. Two blanks get a default instead: a heart-
 row without a source is stored with source `""`, and a workout or
 meditation session without a day takes the local date of its start (it is
 left out only when the start is blank too). The rest of the file still goes
-in; a file that fails anyway is named in the error.
+in; a file that fails anyway is named in the error, and nothing of it is
+kept (rows from an earlier import keep their values).
 
 To run the backend alone, without Electron:
 
