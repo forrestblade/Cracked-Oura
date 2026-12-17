@@ -5,7 +5,7 @@ import uuid
 import os
 import re
 import logging
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from typing import Iterator, List, Any, Type, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy.dialects.sqlite import insert
@@ -17,6 +17,19 @@ logger = logging.getLogger("IngestionBase")
 
 # The UTC offset at the end of an ISO 8601 time (after the T or space).
 _OFFSET = re.compile(r"[T ].*?(Z|[+-]\d{2}:?\d{2})$")
+
+
+
+def _offset_of(key: str) -> Optional[timedelta]:
+    """The UTC offset an _OFFSET match stands for; None for "" (no offset)."""
+    if not key:
+        return None
+    if key == "Z":
+        return timedelta(0)
+    digits = key[1:].replace(":", "")
+    minutes = int(digits[:2]) * 60 + int(digits[2:])
+    return timedelta(minutes=-minutes if key[0] == "-" else minutes)
+
 
 # pandas 3 (and 2 with future.infer_string) makes a row of strings and
 # blanks a str Series, which turns None into NaN; older pandas keeps None.
@@ -319,7 +332,9 @@ class IngestionBase:
     ) -> List[Optional[datetime]]:
         """_parse_datetime of each value of df[col], in row order. Values are
         parsed in groups that share a UTC offset: one call over a column
-        that spans a DST change raises on the mixed offsets."""
+        that spans a DST change raises on the mixed offsets. A value whose
+        result does not carry its group's offset is parsed on its own, so
+        the answer does not hang on how a pandas version treats a group."""
         if col not in df.columns:
             return [None] * len(df)
         values = df[col].tolist()
@@ -333,17 +348,26 @@ class IngestionBase:
                 groups.setdefault(m.group(1) if m else "", []).append((i, text))
             else:
                 rest.append(i)
-        for members in groups.values():
+        for key, members in groups.items():
+            offset = _offset_of(key)
             texts = pd.Series([t for _, t in members], dtype=object)
             parsed: List[Any]
             try:
-                parsed = list(
-                    pd.to_datetime(texts, format="ISO8601", errors="coerce")
-                )
+                column = pd.to_datetime(texts, format="ISO8601", errors="coerce")
+                # Object dtype: pandas 2 met offsets that differ and gave
+                # one Timestamp each, years 1 and 1500 too, which it
+                # refuses for a single value. Trust only a datetime64 column.
+                if not pd.api.types.is_datetime64_any_dtype(column):
+                    raise ValueError("mixed offsets")
+                parsed = list(column)
             except Exception:
                 parsed = [pd.NaT] * len(members)
             for (i, _), ts in zip(members, parsed):
-                if pd.isna(ts):
+                # A result without the group's offset is parsed per value:
+                # pandas 2 put the first value's offset on the values after
+                # it, so a missed offset ("-05", "+02:00 ") reached the
+                # naive ones.
+                if pd.isna(ts) or ts.utcoffset() != offset:
                     rest.append(i)
                 else:
                     out[i] = ts.to_pydatetime()

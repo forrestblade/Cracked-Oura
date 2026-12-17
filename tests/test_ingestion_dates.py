@@ -71,6 +71,50 @@ def test_datetime_column_matches_the_per_value_parser(base):
             assert g.isoformat() == w.isoformat()
 
 
+# Offsets the offset pattern did not see (a trailing space, an hour-only
+# offset) put a value in the naive group. pandas 2 parses a group that
+# starts with an offset in that offset, and stamped it on every naive
+# value after it: "11:00:00" came back "11:00:00-05:00".
+MISSED = ["2024-01-05T10:00:00-05", "2024-01-05T10:00:00+02:00 ",
+          "2024-01-05T10:00:00+0530 ", "2024-01-05T10:00:00Z "]
+NAIVE = ["2024-01-05T11:00:00", "2024-01-05 12:00:00", "2024-01-05",
+         "0001-01-01T00:00:00", "1500-06-01T00:00:00", "2024-01-05T13:00:00.5"]
+
+
+@pytest.mark.parametrize("first", MISSED)
+def test_a_missed_offset_is_not_put_on_the_naive_values_after_it(base, first):
+    values = [first] + NAIVE + MISSED
+    df = pd.DataFrame({"ts": pd.Series(values, dtype=object)})
+    got = base._datetime_values(df, "ts")
+    want = [base._parse_datetime(v) for v in values]
+    for v, g, w in zip(values, got, want):
+        assert same(g, w), (v, g, w)
+
+
+def test_a_group_that_comes_back_in_the_wrong_offset_is_parsed_per_value(
+        base, monkeypatch):
+    """Whatever the pandas version does with a group, a value whose
+    result does not carry the group's offset goes to the per-value
+    parser. Here a stand-in to_datetime puts -05:00 on every column it
+    is given, as pandas 2 did."""
+    real = pd.to_datetime
+
+    def stamping(arg, *args, **kwargs):
+        out = real(arg, *args, **kwargs)
+        if isinstance(arg, pd.Series):
+            out = out.dt.tz_localize(None) if out.dt.tz is not None else out
+            out = out.dt.tz_localize(timezone(timedelta(hours=-5)))
+        return out
+
+    values = ["2024-01-05T11:00:00", "2024-01-05T11:00:00+02:00", "2024-01-05T11:00:00Z"]
+    df = pd.DataFrame({"ts": pd.Series(values, dtype=object)})
+    want = [base._parse_datetime(v) for v in values]
+    monkeypatch.setattr(pd, "to_datetime", stamping)
+    got = base._datetime_values(df, "ts")
+    for v, g, w in zip(values, got, want):
+        assert same(g, w), (v, g, w)
+
+
 def test_a_missing_column_gives_none_per_row(base):
     df = pd.DataFrame({"x": [1, 2]})
     assert base._date_values(df, "day") == [None, None]
