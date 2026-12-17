@@ -182,6 +182,26 @@ def test_a_number_too_big_for_sqlite_is_unreadable_not_a_failed_file(session, tm
     assert parser.skipped == {}
 
 
+def test_a_right_aligned_file_with_a_misfit_row_goes_in(session, tmp_path):
+    """Oura's right-aligned dailyactivity.csv and sleepmodel.csv: a later row
+    longer than the first one failed the whole file. A full-length row goes
+    in as it is; a row that fits neither way is left out and counted."""
+    parser = ingest(session, tmp_path, {
+        "dailyactivity.csv": "id;contributors;day;score;steps\n"
+                             "2026-01-01;80;100\n"
+                             "a2;;2026-01-02;81;200\n"
+                             "x;2026-01-03;82;300\n",
+        "sleepmodel.csv": "id;day;bedtime_start;time_in_bed\n"
+                          "2026-01-01;2026-01-01T00:00:00+00:00;28800\n"
+                          "z2;2026-01-02;2026-01-02T00:00:00+00:00;27000\n"
+                          "z3;2026-01-03;2026-01-03T00:00:00+00:00;1;x\n"})
+    got = {r.day: (r.score, r.steps) for r in rows(session, models.Activity)}
+    assert got == {date(2026, 1, 1): (80, 100), date(2026, 1, 2): (81, 200)}
+    got = {r.day: r.time_in_bed for r in rows(session, models.SleepSession)}
+    assert got == {date(2026, 1, 1): 28800, date(2026, 1, 2): 27000}
+    assert parser.skipped == {"dailyactivity.csv": 1, "sleepmodel.csv": 1}
+
+
 # --- dailycardiovascularage.csv: day -------------------------------------------
 
 def test_a_cardiovascular_age_without_a_day_is_left_out(session, tmp_path):

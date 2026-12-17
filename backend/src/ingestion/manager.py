@@ -126,12 +126,19 @@ class OuraParser(IngestionBase):
         self.skipped = {}
 
         def read(filename):
+            before = self.skipped_rows
             try:
-                return self._read_csv_robust(os.path.join(dir_path, filename))
+                df = self._read_csv_robust(os.path.join(dir_path, filename))
             except Exception as e:
                 logger.error(f"Could not read {filename}: {brief(e)}")
                 failures[filename] = e
                 return None
+            # Lines the reader could not place.
+            if self.skipped_rows > before:
+                left_out = self.skipped_rows - before
+                logger.warning(f"{filename}: left out {left_out} rows")
+                self.skipped[filename] = self.skipped.get(filename, 0) + left_out
+            return df
 
         def run(filename, func, *args):
             before = self._skipped_total()

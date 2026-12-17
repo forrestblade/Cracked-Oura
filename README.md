@@ -258,7 +258,13 @@ its table cannot do without is blank or unreadable: the timestamp or bpm of
 a heart-rate row, the timestamp or reading of a temperature or battery row,
 the day of a daily summary (activity falls back to its timestamp), sleep
 session or cardiovascular age, the timestamp of a daytime stress reading,
-and a row that does not parse at all. Two blanks get a default instead: a heart-rate
+and a row that does not parse at all. Oura writes some `dailyactivity.csv`
+and `sleepmodel.csv` files with the first columns missing from every row;
+when the first row is short like that, a later row of the header's length
+is read as it is, and one that is neither as short as the first nor the
+header's length is left out, since which columns it lacks is unknown. A
+value a table can do without but cannot read (a number too large for the
+database, a date before year 1) is stored empty and the row goes in. Two blanks get a default instead: a heart-rate
 row without a source is stored with source `""`, and a workout or
 meditation session without a day takes the local date of its start (it is
 left out only when the start is blank too). The rest of the file still goes

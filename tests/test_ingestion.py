@@ -79,6 +79,46 @@ def test_read_right_aligns_dailyactivity_rows_missing_leading_columns(base, tmp_
     assert df["score"].tolist() == ["80", "81"]
 
 
+def test_read_right_aligned_file_takes_a_full_row_as_it_is(base, tmp_path):
+    """A row of the header's length in a right-aligned file is a whole row,
+    not one more right-aligned row: it is not shifted (that raised "4
+    columns passed, passed data had 5 columns" and failed the file)."""
+    p = write(tmp_path / "dailyactivity.csv",
+              "id;day;score;steps\n2026-01-01;80;100\na2;2026-01-02;81;200\n")
+    df = base._read_csv_robust(str(p))
+    assert df["id"].isna().tolist() == [True, False]
+    assert df["id"][1] == "a2"
+    assert df["day"].tolist() == ["2026-01-01", "2026-01-02"]
+    assert df["steps"].tolist() == ["100", "200"]
+    assert base.skipped_rows == 0
+
+
+@pytest.mark.parametrize("name", ["dailyactivity.csv", "sleepmodel.csv"])
+def test_read_right_aligned_file_leaves_out_a_row_that_fits_neither_way(
+        base, tmp_path, name):
+    """Longer than the first row but not the header's length (or longer than
+    the header): which columns it lacks is not known, so it is left out and
+    counted, and the rows around it keep their places."""
+    p = write(tmp_path / name,
+              "id;contributors;day;score;steps\n2026-01-01;80;100\n"
+              "x;2026-01-02;81;200\n"          # one field more than the first row
+              "a3;;2026-01-03;82;300;x\n"      # longer than the header
+              "2026-01-04;83;400\n")
+    df = base._read_csv_robust(str(p))
+    assert df["day"].tolist() == ["2026-01-01", "2026-01-04"]
+    assert df["steps"].tolist() == ["100", "400"]
+    assert base.skipped_rows == 2
+
+
+def test_read_right_aligned_rows_shorter_than_the_first_are_read_as_before(base, tmp_path):
+    p = write(tmp_path / "dailyactivity.csv",
+              "id;day;score;steps\n2026-01-01;80;100\n2026-01-02;81\n")
+    df = base._read_csv_robust(str(p))
+    assert df["day"].tolist() == ["2026-01-01", "2026-01-02"]
+    assert df["score"].tolist() == ["80", "81"]
+    assert df["steps"].isna().tolist() == [False, True]
+
+
 # --- value parsers -------------------------------------------------------------
 
 @pytest.mark.parametrize("val, expected", [

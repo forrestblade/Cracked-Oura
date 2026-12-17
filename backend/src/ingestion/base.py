@@ -125,9 +125,17 @@ class IngestionBase:
 
                     # Optional: padded with None here and below.
                     parts: List[Optional[str]] = list(line.split(";"))
-                    # Pad missing start columns with None
-                    padded_parts = [None] * offset + parts
-                    new_rows.append(padded_parts)
+                    if len(parts) + offset <= len(header):
+                        # Pad missing start columns with None (a shorter
+                        # row is padded at the end by the DataFrame).
+                        new_rows.append([None] * offset + parts)
+                    elif len(parts) == len(header):
+                        # A whole row: nothing is missing.
+                        new_rows.append(parts)
+                    else:
+                        # Which columns it lacks is not known: shifted,
+                        # it raised and failed the whole file.
+                        self._skip()
 
                 df = pd.DataFrame(new_rows, columns=header)
                 self._clean_dataframe(df)
