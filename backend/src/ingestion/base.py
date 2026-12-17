@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 import json
 import uuid
@@ -5,7 +6,7 @@ import os
 import re
 import logging
 from datetime import datetime, date
-from typing import List, Any, Type, Optional
+from typing import Iterator, List, Any, Type, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy.dialects.sqlite import insert
 from backend.src.models import Base
@@ -16,6 +17,20 @@ logger = logging.getLogger("IngestionBase")
 
 # The UTC offset at the end of an ISO 8601 time (after the T or space).
 _OFFSET = re.compile(r"[T ].*?(Z|[+-]\d{2}:?\d{2})$")
+
+# pandas 3 (and 2 with future.infer_string) makes a row of strings and
+# blanks a str Series, which turns None into NaN; older pandas keeps None.
+_ROW_NONE = pd.Series(np.array(["a", None], dtype=object)).tolist()[1]
+
+
+class _Row(dict):
+    """One row as DataFrame.iterrows gives it, without building a Series:
+    get and [] by column, tolist() in column order."""
+
+    __slots__ = ()
+
+    def tolist(self) -> list:
+        return list(self.values())
 
 
 class IngestionBase:
@@ -170,6 +185,38 @@ class IngestionBase:
         for i in range(0, total_records, batch_size):
             batch = data[i : i + batch_size]
             self._upsert(model, batch, index_elements)
+
+    def _rows(self, df: pd.DataFrame) -> Iterator[Any]:
+        """The rows of df with the values iterrows gives, in order. iterrows
+        builds a Series per row, most of the time a long file took. A row
+        of strings and blanks (every row of a CSV) is a _Row; anything
+        else is still built as a Series, so every value is the one
+        iterrows gives."""
+        values = df.to_numpy()
+        if values.dtype != object or not df.columns.is_unique:
+            for _, row in df.iterrows():
+                yield row
+            return
+        cols = list(df.columns)
+        for arr in values:
+            has_str = False
+            for v in arr:
+                if type(v) is str:
+                    has_str = True
+                elif not (v is None or (type(v) is float and v != v)):
+                    break
+            else:
+                if has_str and _ROW_NONE is not None:
+                    yield _Row(zip(cols, [_ROW_NONE if v is None else v for v in arr]))
+                else:
+                    yield _Row(zip(cols, arr))
+                continue
+            yield pd.Series(arr, index=df.columns)
+
+    def _column(self, df: pd.DataFrame, col: str) -> list:
+        """df[col] as a list, or Nones when there is no such column (what
+        row.get(col) gives)."""
+        return df[col].tolist() if col in df.columns else [None] * len(df)
 
     # --- Parsing Helpers ---
 
