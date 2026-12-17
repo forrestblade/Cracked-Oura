@@ -418,6 +418,29 @@ def test_blank_ids_get_their_own_id(session, tmp_path):
         assert all(len(i) == 36 for i in ids), model.__tablename__
 
 
+def test_rows_without_an_id_field_survive_a_reimport(session, tmp_path):
+    """A row one field short of an id-first header got a random uuid4 id
+    from the reader, so each re-import added the workout, session or tag
+    again under a new id."""
+    write(tmp_path / "enhancedtag.csv",
+          "id;start_time;end_time;tag_type_code;comment\n"
+          "2026-01-01T20:00:00;;coffee;\n2026-01-02T20:00:00;;alcohol;\n")
+    write(tmp_path / "workout.csv",
+          "id;day;start_datetime;activity\n"
+          "2026-01-01;2026-01-01T07:00:00;running\n2026-01-02;2026-01-02T07:00:00;cycling\n")
+    write(tmp_path / "session.csv",
+          "id;day;start_datetime;type\n2026-01-01;2026-01-01T07:00:00;breathing\n"
+          "2026-01-02;2026-01-02T07:00:00;meditation\n")
+    models_ = (models.Tag, models.Workout, models.Meditation)
+    OuraParser(session).parse_directory(str(tmp_path))
+    first = {m: sorted(r.id for r in rows(session, m)) for m in models_}
+    OuraParser(session).parse_directory(str(tmp_path))
+    for model, ids in first.items():
+        assert len(set(ids)) == 2, model.__tablename__
+        assert sorted(r.id for r in rows(session, model)) == ids, model.__tablename__
+    assert sorted(w.activity for w in rows(session, models.Workout)) == ["cycling", "running"]
+
+
 def test_blank_readiness_ids_do_not_abort_the_import(session, tmp_path):
     """A blank id went in as "" for every row, the second row hit the
     UNIQUE id constraint and the import stopped before activity and the

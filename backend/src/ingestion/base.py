@@ -84,9 +84,10 @@ class IngestionBase:
 
             parts = list(line.split(";"))
 
-            # Auto-generate ID if missing but header expects it
+            # Auto-generate ID if missing but header expects it: from the
+            # line itself, so a re-import gives the row the same id.
             if len(parts) == len(header) - 1 and header[0] == "id":
-                parts.insert(0, str(uuid.uuid4()))
+                parts.insert(0, str(uuid.uuid5(uuid.NAMESPACE_OID, line)))
 
             # Handle trailing empty columns
             if len(parts) < len(header):
