@@ -7,7 +7,8 @@ semicolons is "", and a row cut short is padded with None, which pandas 3
 turns into NaN. Each case below tries both where the column allows it."""
 from __future__ import annotations
 
-from datetime import date
+import json
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -180,3 +181,103 @@ def test_a_cardiovascular_age_without_a_day_is_left_out(session, tmp_path):
     got = {r.day: r.vascular_age for r in rows(session, models.CardiovascularAge)}
     assert got == {date(2026, 1, 1): 30, date(2026, 1, 4): 32}
     assert parser.skipped == {"dailycardiovascularage.csv": 2}
+
+
+# --- every column of every file --------------------------------------------------
+
+def j(obj) -> str:
+    """A JSON cell as Oura writes it: quoted, inner quotes doubled."""
+    return '"' + json.dumps(obj).replace('"', '""') + '"'
+
+
+# One full row per file the parser reads; {i} makes each row's key its own.
+FULL = {
+    "dailyactivity.csv": {
+        "id": "A{i}", "day": "{day}", "score": "80", "steps": "9000",
+        "total_calories": "2500", "active_calories": "500",
+        "average_met_minutes": "1.5", "equivalent_walking_distance": "7000",
+        "contributors": j({"stay_active": 81}), "class_5_min": "012",
+        "met": j({"interval": 60, "items": [1.5, 2.5]}),
+        "high_activity_time": "60", "timestamp": "{ts}"},
+    "dailysleep.csv": {
+        "id": "S{i}", "day": "{day}", "score": "80",
+        "contributors": j({"deep_sleep": 50}),
+        "optimal_bedtime": j({"start_offset": -3600})},
+    "sleeptime.csv": {"id": "T{i}", "day": "{day}", "recommendation": "earlier",
+                      "status": "ok"},
+    "dailyspo2.csv": {"id": "O{i}", "day": "{day}",
+                      "spo2_percentage": j({"average": 96.5}),
+                      "breathing_disturbance_index": "3"},
+    "dailyreadiness.csv": {"id": "R{i}", "day": "{day}", "score": "75",
+                           "temperature_deviation": "-0.2",
+                           "contributors": j({"hrv_balance": 80})},
+    "dailystress.csv": {"id": "X{i}", "day": "{day}", "stress_high": "3600",
+                        "recovery_high": "1800", "day_summary": "normal"},
+    "dailyresilience.csv": {"id": "Z{i}", "day": "{day}", "level": "solid",
+                            "contributors": j({"sleep_recovery": 60})},
+    "daytimestress.csv": {"timestamp": "{ts}", "stress_value": "10",
+                          "recovery_value": "20"},
+    "sleepmodel.csv": {
+        "id": "SS{i}", "day": "{day}", "bedtime_start": "{ts}", "bedtime_end": "{ts}",
+        "type": "long_sleep", "efficiency": "90", "average_heart_rate": "52.5",
+        "sleep_phase_5_min": "41", "low_battery_alert": "1",
+        "heart_rate": j({"interval": 300, "items": [55, 54]}),
+        "readiness": j({"score": 77})},
+    "workout.csv": {"id": "W{i}", "day": "{day}", "start_datetime": "{ts}",
+                    "end_datetime": "{ts}", "activity": "running", "calories": "300.5",
+                    "distance": "5000", "intensity": "hard", "label": "tempo",
+                    "source": "manual"},
+    "session.csv": {"id": "M{i}", "day": "{day}", "start_datetime": "{ts}",
+                    "end_datetime": "{ts}", "type": "breathing", "mood": "good"},
+    "heartrate.csv": {"timestamp": "{ts}", "bpm": "60", "source": "awake"},
+    "temperature.csv": {"timestamp": "{ts}", "skin_temp": "33.1"},
+    "ringconfiguration.csv": {"id": "C{i}", "firmware_version": "2.9.1", "size": "9",
+                              "color": "black", "hardware_type": "gen4"},
+    "enhancedtag.csv": {"id": "G{i}", "start_time": "{ts}", "end_time": "{ts}",
+                        "tag_type_code": "coffee", "comment": "late"},
+    "dailycardiovascularage.csv": {"id": "V{i}", "day": "{day}", "vascular_age": "33"},
+    "ringbatterylevel.csv": {"timestamp": "{ts}", "level": "87", "charging": "0",
+                             "in_charger": "1"},
+}
+
+
+@pytest.mark.parametrize("name", sorted(FULL))
+def test_no_blank_cell_fails_a_file(session, tmp_path, name):
+    """A full row, then for every column a row with that cell empty and a
+    row cut short just before it: the file always goes in, and the full
+    row with it."""
+    cells = FULL[name]
+    cols = list(cells)
+    lines = [";".join(cols)]
+
+    def row(i: int, blank=None, cut=None) -> str:
+        day = (date(2026, 1, 1) + timedelta(days=i)).isoformat()
+        ts = (datetime(2026, 1, 1, tzinfo=timezone.utc)
+              + timedelta(minutes=i)).isoformat()
+        vals = ["" if c == blank else
+                v.replace("{i}", str(i)).replace("{day}", day).replace("{ts}", ts)
+                for c, v in cells.items()]
+        return ";".join(vals[:cut] if cut is not None else vals)
+
+    lines.append(row(0))
+    for k, c in enumerate(cols):
+        lines.append(row(1 + 2 * k, blank=c))
+        if k:
+            lines.append(row(2 + 2 * k, cut=k))
+    (tmp_path / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    parser = OuraParser(session)
+    parser.parse_directory(str(tmp_path))   # IngestionError names a failed file
+    table = {
+        "dailysleep.csv": models.Sleep, "sleeptime.csv": models.Sleep,
+        "dailyspo2.csv": models.Sleep, "dailyreadiness.csv": models.Readiness,
+        "dailystress.csv": models.Readiness, "dailyresilience.csv": models.Resilience,
+        "dailyactivity.csv": models.Activity, "daytimestress.csv": models.Activity,
+        "sleepmodel.csv": models.SleepSession, "workout.csv": models.Workout,
+        "session.csv": models.Meditation, "heartrate.csv": models.HeartRate,
+        "temperature.csv": models.Temperature,
+        "ringconfiguration.csv": models.RingConfiguration,
+        "enhancedtag.csv": models.Tag,
+        "dailycardiovascularage.csv": models.CardiovascularAge,
+        "ringbatterylevel.csv": models.RingBattery,
+    }[name]
+    assert rows(session, table)
