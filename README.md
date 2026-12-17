@@ -269,6 +269,17 @@ merged, one row per day: `dailysleep.csv` with `sleeptime.csv` and
 of such a group cannot be read, the others wait too and are named in the
 error, so the days already stored keep every column.
 
+Importing the same export again adds nothing: each row has an id and is
+updated in place. A row the export gives without an id (a line one field
+short of a header that starts with `id`, or a blank id) gets one made from
+its own text, so it keeps that id; identical lines of that kind are stored
+once. Older versions gave a random id at every import to lines one field
+short, and to blank-id rows of `dailysleep.csv`, `dailyreadiness.csv`,
+`dailyactivity.csv` and `dailyresilience.csv`. So the first import with this
+version into a database an older version filled adds those rows once more
+under their new ids; the copies with the old random ids stay until deleted,
+and imports after that add nothing.
+
 To run the backend alone, without Electron:
 
 ```bash
