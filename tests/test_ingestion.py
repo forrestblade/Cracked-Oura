@@ -119,6 +119,30 @@ def test_read_right_aligned_rows_shorter_than_the_first_are_read_as_before(base,
     assert df["steps"].isna().tolist() == [False, True]
 
 
+def test_read_hands_pandas_rows_of_the_header_length(base, tmp_path, monkeypatch):
+    """A row shorter than the first was left for the DataFrame to pad at the
+    end. pandas 3 warns that a ragged list will raise in pandas 4, which
+    would fail the whole file; the reader pads it itself."""
+    import backend.src.ingestion.base as base_module
+    real = base_module.pd.DataFrame
+    seen = []
+
+    def frame(data=None, *args, columns=None, **kw):
+        if isinstance(data, list) and columns is not None:
+            seen.extend(len(r) for r in data)
+            assert all(len(r) == len(columns) for r in data), [len(r) for r in data]
+        return real(data, *args, columns=columns, **kw)
+
+    monkeypatch.setattr(base_module.pd, "DataFrame", frame)
+    for name, text in [
+        ("dailyactivity.csv", "id;day;score;steps\n2026-01-01;80;100\n2026-01-02;81\n"),
+        ("sleepmodel.csv", "id;day;score;steps\n2026-01-01;80;100\n2026-01-02\n"),
+        ("heartrate.csv", "timestamp;bpm;source\n2026-01-01T00:00:00;60\n"),
+    ]:
+        base._read_csv_robust(str(write(tmp_path / name, text)))
+    assert seen == [4, 4, 4, 4, 3]
+
+
 
 @pytest.mark.parametrize("name", ["dailyactivity.csv", "sleepmodel.csv"])
 def test_read_right_aligned_file_fails_when_most_rows_misfit_a_cut_first_row(

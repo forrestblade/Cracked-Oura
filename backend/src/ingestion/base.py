@@ -127,9 +127,11 @@ class IngestionBase:
                     # Optional: padded with None here and below.
                     parts: List[Optional[str]] = list(line.split(";"))
                     if len(parts) + offset <= len(header):
-                        # Pad missing start columns with None (a shorter
-                        # row is padded at the end by the DataFrame).
-                        new_rows.append([None] * offset + parts)
+                        # Pad missing start columns with None, and a
+                        # shorter row at the end too: pandas 3 warns a
+                        # ragged list will raise in pandas 4.
+                        tail = len(header) - offset - len(parts)
+                        new_rows.append([None] * offset + parts + [None] * tail)
                     elif len(parts) == len(header):
                         # A whole row: nothing is missing.
                         new_rows.append(parts)
