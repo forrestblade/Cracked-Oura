@@ -41,6 +41,13 @@ class IngestionBase:
 
     def __init__(self, session: Session):
         self.session = session
+        # Rows a processor left out (a required value blank or unreadable),
+        # so the import can say how many.
+        self.skipped_rows = 0
+
+    def _skip(self, n: int = 1) -> None:
+        """Count n rows left out of the import."""
+        self.skipped_rows += n
 
     def _read_csv_robust(self, file_path: str) -> Optional[pd.DataFrame]:
         """Reads CSV handling Oura's sometimes malformed quoting and mismatched column counts."""

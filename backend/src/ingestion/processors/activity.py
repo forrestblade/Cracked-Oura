@@ -24,6 +24,7 @@ class ActivityProcessor(IngestionBase):
                     day_val = ts.date()
 
             if not day_val:
+                self._skip()
                 continue
 
             try:
@@ -81,6 +82,7 @@ class ActivityProcessor(IngestionBase):
                 records.append(rec)
             except Exception as e:
                 logger.error(f"Error processing activity row {index}: {e}")
+                self._skip()
                 continue
 
         self._upsert(Activity, records, ["day"])
@@ -114,6 +116,7 @@ class ActivityProcessor(IngestionBase):
                 records.append(workout)
             except Exception as e:
                 logger.error(f"Error parsing workout row: {e}")
+                self._skip()
                 continue
 
         self._upsert(Workout, records, ["id"])
@@ -143,6 +146,7 @@ class ActivityProcessor(IngestionBase):
                 records.append(session)
             except Exception as e:
                 logger.error(f"Error parsing session row: {e}")
+                self._skip()
                 continue
 
         self._upsert(Meditation, records, ["id"])
@@ -157,7 +161,9 @@ class ActivityProcessor(IngestionBase):
         df["timestamp"] = pd.Series(
             self._datetime_values(df, "timestamp"), index=df.index, dtype=object
         )
-        df = df[df["timestamp"].notna()]
+        kept = df["timestamp"].notna()
+        self._skip(int((~kept).sum()))
+        df = df[kept]
         if df.empty:
             return
         df["day"] = df["timestamp"].map(lambda ts: ts.date())

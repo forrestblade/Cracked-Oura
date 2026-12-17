@@ -16,6 +16,7 @@ class ReadinessProcessor(IngestionBase):
         days = self._date_values(df, "day")
         for row, day_val in zip(self._rows(df), days):
             if not day_val:
+                self._skip()
                 continue
 
             contributors = self._parse_json_col(row.get("contributors")) or {}
@@ -47,6 +48,7 @@ class ReadinessProcessor(IngestionBase):
         for row, day_val in zip(self._rows(df), days):
             try:
                 if not day_val:
+                    self._skip()
                     continue
 
                 contributors = self._parse_json_col(row.get("contributors"))
@@ -78,6 +80,7 @@ class ReadinessProcessor(IngestionBase):
                 records.append(rec)
             except Exception as e:
                 logger.error(f"Error parsing daily_resilience row: {e}")
+                self._skip()
                 continue
 
         self._upsert(Resilience, records, ["day"])

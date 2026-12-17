@@ -33,6 +33,19 @@ class OuraParser(IngestionBase):
         self.activity_processor = ActivityProcessor(session)
         self.readiness_processor = ReadinessProcessor(session)
         self.common_processor = CommonProcessor(session)
+        # File name -> rows left out of it, for the last parse_directory.
+        self.skipped: dict = {}
+
+    def _skipped_total(self) -> int:
+        return sum(
+            p.skipped_rows
+            for p in (
+                self.sleep_processor,
+                self.activity_processor,
+                self.readiness_processor,
+                self.common_processor,
+            )
+        )
 
     def parse_zip(self, zip_path: str):
         """Extracts ZIP and parses all contained CSVs, handling nested folders."""
@@ -63,8 +76,10 @@ class OuraParser(IngestionBase):
     def parse_directory(self, dir_path: str):
         """Parses all supported CSV files in the directory, merging related
         files. A file that fails is logged and skipped, the rest still go in,
-        and IngestionError at the end names each one that failed."""
+        and IngestionError at the end names each one that failed. Rows a
+        processor left out are counted per file in self.skipped."""
         failures: dict = {}
+        self.skipped = {}
 
         def read(filename):
             try:
@@ -75,8 +90,13 @@ class OuraParser(IngestionBase):
                 return None
 
         def run(filename, func, *args):
+            before = self._skipped_total()
             try:
                 func(*args)
+                left_out = self._skipped_total() - before
+                if left_out:
+                    logger.warning(f"{filename}: left out {left_out} rows")
+                    self.skipped[filename] = self.skipped.get(filename, 0) + left_out
             except Exception as e:
                 # Drop whatever the processor left pending, or the next
                 # file's query would flush it in.

@@ -26,6 +26,7 @@ class CommonProcessor(IngestionBase):
                 bpm = self._parse_int(row.get("bpm"))
                 # timestamp is the primary key: one NULL fails the batch
                 if bpm is None or ts is None:
+                    self._skip()
                     continue
                 hr = self._record(
                     HeartRate,
@@ -35,6 +36,7 @@ class CommonProcessor(IngestionBase):
                 )
                 records.append(hr)
             except Exception:
+                self._skip()
                 continue
 
         self._batch_upsert(HeartRate, records, ["timestamp"])
@@ -50,6 +52,7 @@ class CommonProcessor(IngestionBase):
             try:
                 skin_temp = self._parse_float(row.get("skin_temp"))
                 if skin_temp is None or ts is None:
+                    self._skip()
                     continue
 
                 temp = self._record(
@@ -59,6 +62,7 @@ class CommonProcessor(IngestionBase):
                 )
                 records.append(temp)
             except Exception:
+                self._skip()
                 continue
 
         self._batch_upsert(Temperature, records, ["timestamp"])
@@ -69,6 +73,7 @@ class CommonProcessor(IngestionBase):
         for row, ts in zip(self._rows(df), stamps):
             try:
                 if ts is None:
+                    self._skip()
                     continue
                 batt = self._record(
                     RingBattery,
@@ -79,7 +84,7 @@ class CommonProcessor(IngestionBase):
                 )
                 records.append(batt)
             except Exception:
-                pass
+                self._skip()
 
         self._batch_upsert(RingBattery, records, ["timestamp"])
 
@@ -97,6 +102,7 @@ class CommonProcessor(IngestionBase):
                 )
                 records.append(conf)
             except Exception:
+                self._skip()
                 continue
         self._upsert(RingConfiguration, records, ["id"])
 
@@ -118,6 +124,7 @@ class CommonProcessor(IngestionBase):
                 )
                 records.append(tag)
             except Exception:
+                self._skip()
                 continue
         self._upsert(Tag, records, ["id"])
 
@@ -134,5 +141,6 @@ class CommonProcessor(IngestionBase):
                 )
                 records.append(rec)
             except Exception:
+                self._skip()
                 continue
         self._upsert(CardiovascularAge, records, ["day"])

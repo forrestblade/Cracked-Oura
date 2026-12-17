@@ -13,6 +13,7 @@ class SleepProcessor(IngestionBase):
         days = self._date_values(df, "day")
         for row, day_val in zip(self._rows(df), days):
             if not day_val:
+                self._skip()
                 continue
 
             # Handle merged fields
@@ -63,6 +64,7 @@ class SleepProcessor(IngestionBase):
             self._rows(df), days, starts, ends
         ):
             if pd.isna(row.get("day")):
+                self._skip()
                 continue
 
             try:
@@ -71,6 +73,7 @@ class SleepProcessor(IngestionBase):
                         bedtime_start = datetime.combine(day_val, datetime.min.time())
 
                 if not bedtime_start:
+                    self._skip()
                     continue
 
                 sleep = self._record(
@@ -132,6 +135,7 @@ class SleepProcessor(IngestionBase):
                 records.append(sleep)
             except Exception as e:
                 logger.error(f"Error parsing sleep_session row: {e}")
+                self._skip()
                 continue
 
         self._upsert(SleepSession, records, ["id"])
