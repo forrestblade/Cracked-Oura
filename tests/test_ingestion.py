@@ -765,10 +765,15 @@ def test_the_files_that_are_there_still_update_their_columns(session, tmp_path):
     # dailyspo2.csv's file has no spo2_percentage column now: its average is blank.
     assert sleep_and_readiness(session) == (
         [(81, "earlier", "ok", None, 4)], [(70, 60, None)], [(78, 6000, STRESS)])
-    session.expire_all()
-    (s,) = rows(session, models.Sleep)
-    (r,) = rows(session, models.Readiness)
-    assert (s.id, r.id) == ("S", "R")
+
+
+def test_one_day_given_twice_in_a_lone_partner_file_keeps_the_last_row(session, tmp_path):
+    """A day spelled two ways is two rows of the upsert; the later one wins
+    whole, id too, also when the file goes in without its main file."""
+    write(tmp_path / "dailystress.csv",
+          "id;day;stress_high\nX1;2024-01-05;10\nX2;Jan 5 2024;20\n")
+    OuraParser(session).parse_directory(str(tmp_path))
+    assert [(r.id, r.stress_high) for r in rows(session, models.Readiness)] == [("X2", 20)]
 
 
 def test_the_merged_column_lists_cover_every_column():
@@ -776,7 +781,7 @@ def test_the_merged_column_lists_cover_every_column():
     for model, parts in MERGED.items():
         cols = [c for part in parts.values() for c in part]
         assert len(cols) == len(set(cols))
-        assert sorted(cols + ["day"]) == sorted(model.__table__.columns.keys())
+        assert sorted(cols + ["day", "id"]) == sorted(model.__table__.columns.keys())
 
 
 def test_a_daytimestress_file_the_database_turns_down_is_named(session, tmp_path):

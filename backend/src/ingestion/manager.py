@@ -41,16 +41,18 @@ class HeldBack(Exception):
 
 # The files stored merged, one row per day, and the columns each one fills.
 # A file that gives no rows this import (missing, header only, not merged)
-# leaves its columns as stored: the upsert would set them to NULL.
+# leaves its columns as stored: the upsert would set them to NULL. The id
+# is not kept: a day's row takes the id of the rows given, as before, and
+# two rows of one file for the same day stay the last one whole.
 MERGED = {
     models.Sleep: {
-        "dailysleep.csv": ("id", "score", "contributors"),
+        "dailysleep.csv": ("score", "contributors"),
         "sleeptime.csv": ("optimal_bedtime", "recommendation", "status"),
         "dailyspo2.csv": ("average_spo2", "breathing_disturbance_index"),
     },
     models.Readiness: {
         "dailyreadiness.csv": (
-            "id", "score", "temperature_deviation",
+            "score", "temperature_deviation",
             "temperature_trend_deviation", "contributors",
         ),
         "dailystress.csv": ("stress_high", "recovery_high", "day_summary"),
