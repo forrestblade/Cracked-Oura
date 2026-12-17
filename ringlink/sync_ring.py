@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import time
 import traceback
 from datetime import datetime, timezone
@@ -20,12 +21,20 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+# Repo root, for the lock shared with the backend (stdlib only).
+sys.path.insert(1, str(HERE.parent))
+
+from pyexe import pid_alive  # noqa: E402,F401  (ring_daemon imports it from here)
+from backend.src.sync_lock import (  # noqa: E402
+    LOCK_FILE_NAME, SKIP_FILE_NAME, release, try_lock,
+)
 
 STATUS_FILE = HERE / "ring_status.json"
-LOCK_DIR = HERE / ".sync.lock"
+LOCK_FILE = HERE / LOCK_FILE_NAME
 BATTERY_LOG = HERE / "battery_log.jsonl"
 EVENTS_FILE = HERE / "events.jsonl"
 CURSOR_FILE = HERE / "ring_cursor.txt"
+SKIP_FILE = HERE / SKIP_FILE_NAME
 
 # Full connect->drain cycles per sync run. Each failed cycle closes and
 # reopens the dongle driver (a wedged serial/dongle state after extended
@@ -61,6 +70,11 @@ def reset_dongle_usb() -> bool:
     created from an elevated context are NOT controllable by non-elevated
     processes (Access is denied), so the flag file is the reliable path."""
     import subprocess
+    if sys.platform != "win32":
+        # The reset task (schtasks + pnputil) exists only on Windows; waiting
+        # for it elsewhere just stalls the run for ~6 min.
+        print("[sync] dongle USB reset is Windows-only; replug the dongle")
+        return False
     flag = HERE / "dongle_reset.request"
     flag.touch()
     try:
@@ -99,7 +113,21 @@ def read_status() -> dict:
         return {}
 
 
+# Status writes from the run and from its deadline watchdog thread go one
+# at a time: they share the .tmp file, and the watchdog's last word must
+# not be overwritten by the run it is stopping.
+_status_lock = threading.Lock()
+# Set (under _status_lock) once main() is done, so a watchdog firing in
+# that last instant leaves the finished run's status alone.
+_run_over = False
+
+
 def write_status(state: str, **fields):
+    with _status_lock:
+        _write_status(state, **fields)
+
+
+def _write_status(state: str, **fields):
     prev = read_status()
     prev.update(fields)
     prev["state"] = state
@@ -109,16 +137,32 @@ def write_status(state: str, **fields):
     os.replace(tmp, STATUS_FILE)
 
 
-def pid_alive(pid: int) -> bool:
+def record_skip(reason: str, detail: str):
+    """Say why this run did nothing, in its own file: the run that holds the
+    lock owns ring_status.json, and a read-modify-write here could undo its
+    last update. GET /api/ring/status returns this as `last_skip`."""
+    print(detail)
     try:
-        import ctypes
-        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
-        if h:
-            ctypes.windll.kernel32.CloseHandle(h)
-            return True
-        return False
+        tmp = SKIP_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(
+            {"reason": reason, "detail": detail, "at": now_iso()}, indent=2))
+        os.replace(tmp, SKIP_FILE)
+    except OSError as e:
+        print(f"[sync] could not record the skip: {e}")
+
+
+def read_skip() -> dict | None:
+    try:
+        return json.loads(SKIP_FILE.read_text())
     except Exception:
-        return False
+        return None
+
+
+def clear_skip():
+    try:
+        SKIP_FILE.unlink()
+    except FileNotFoundError:
+        pass
 
 
 def daemon_alive() -> bool:
@@ -183,8 +227,14 @@ def run_ring_session() -> int:
         def drain(start_ds: int) -> int:
             count = 0
             with EVENTS_FILE.open("a") as f:
-                for tag, payload, raw in ring.drain_events(start_ds,
-                                                           on_batch=on_batch):
+                def batch_done(cursor: int):
+                    # Frames on disk before the cursor passes them: a run
+                    # killed here (deadline, crash) loses nothing.
+                    f.flush()
+                    on_batch(cursor)
+
+                for tag, payload, raw in ring.drain_events(
+                        start_ds, on_batch=batch_done):
                     f.write(json.dumps({"ts": time.time(), "tag": tag,
                                         "raw": raw.hex()}) + "\n")
                     count += 1
@@ -213,6 +263,128 @@ def run_ring_session() -> int:
             pass
 
 
+# How often a run tries the lock before it skips as busy, LOCK_WAIT_S
+# apart. The backend's lock_held() holds the lock for an instant when it
+# looks, and a run must not skip because of that look.
+LOCK_TRIES = 20
+LOCK_WAIT_S = 0.1
+
+# A one-shot run that is still going after this long is stopped, which
+# frees the lock for the next scheduled run. Without it a run that hangs but
+# stays alive (a driver call that never returns) blocks every later sync
+# until someone kills it. 30 min, from the code's own worst cases: a run
+# that never reaches the ring spends about 15 min at most (CONNECT_CYCLES
+# plus the one extra cycle after a dongle reset, each a 2-attempt connect
+# of 15 s scans plus link setup, and up to ~6 min waiting for the
+# RingDongleReset task); a normal run takes a minute or two. That leaves
+# 15 min for draining and ingesting, and a drain cut short loses nothing:
+# the cursor is saved per batch, so the next run carries on from there.
+# 30 min is also two scheduler intervals, so a hung run costs at most two
+# scheduled syncs. The indicator already says "no heartbeat" after
+# HEARTBEAT_STALE_S (4 min) in backend/src/api/ring.py.
+RUN_DEADLINE_S = 30 * 60
+DEADLINE_EXIT_CODE = 124  # what coreutils `timeout` uses
+# The ingest child must be gone before the deadline fires: os._exit ends
+# this process but not its children, so a stuck ingest would outlive the
+# run and keep the database busy. Its timeout is what is left of the run
+# deadline less this margin (for run() to kill and reap the child, then
+# report), never more than decode_events.INGEST_TIMEOUT_S.
+INGEST_MARGIN_S = 30
+# Monotonic time at which this run's deadline fires (set by start_deadline).
+_deadline_at: float | None = None
+
+# The descriptor holding this run's lock; the OS drops the lock when the
+# process exits, crash or kill included.
+_held: int | None = None
+
+
+class LockError(OSError):
+    """The lock file could not be opened or locked (not: someone holds it)."""
+
+
+def take_lock() -> bool:
+    """Take the one-shot sync lock for this run. False (with the skip
+    recorded) when another run holds it; LockError when the lock file
+    cannot be used at all."""
+    global _held
+    for attempt in range(LOCK_TRIES):
+        if attempt:
+            time.sleep(LOCK_WAIT_S)
+        try:
+            fd = try_lock(LOCK_FILE)
+        except OSError as e:
+            raise LockError(f"cannot open the sync lock {LOCK_FILE}: "
+                            f"{e.strerror or e}") from e
+        if fd is not None:
+            _held = fd
+            return True
+    record_skip("busy", "another sync is running, skipping")
+    return False
+
+
+def release_lock() -> None:
+    """Give this run's lock back (the OS would at exit anyway)."""
+    global _held
+    if _held is not None:
+        fd, _held = _held, None
+        release(fd)
+
+
+def deadline_hit() -> None:
+    """Runs on the watchdog thread when the run is past RUN_DEADLINE_S:
+    say so in the status file, give the lock back and end the process.
+    os._exit, not sys.exit: the main thread is stuck, and only it could
+    act on an exception. A stuck driver is left to the OS to close."""
+    with _status_lock:
+        if _run_over:
+            return
+        phase = read_status().get("phase")
+        minutes = RUN_DEADLINE_S / 60
+        msg = (f"sync stopped at its {minutes:g} min deadline"
+               f" (stuck in phase {phase or 'unknown'}); the next sync"
+               " starts afresh")
+        print(f"[sync] {msg}", flush=True)
+        try:
+            _write_status("idle", phase=None, connected=False,
+                          last_sync_ok=False, last_error=msg)
+        finally:
+            try:
+                release_lock()
+            finally:
+                sys.stderr.flush()
+                os._exit(DEADLINE_EXIT_CODE)
+
+
+def start_deadline() -> threading.Timer:
+    global _deadline_at
+    _deadline_at = time.monotonic() + RUN_DEADLINE_S
+    timer = threading.Timer(RUN_DEADLINE_S, deadline_hit)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def end_run(watchdog: threading.Timer) -> None:
+    global _run_over, _deadline_at
+    watchdog.cancel()
+    _deadline_at = None
+    with _status_lock:
+        _run_over = True
+
+
+def ingest_timeout(limit: float) -> float:
+    """Seconds the ingest child may run: at most `limit`, and short enough
+    that it is killed INGEST_MARGIN_S before the run deadline. SystemExit
+    when that leaves no time: a child started then would outlive the run."""
+    if _deadline_at is None:
+        return limit
+    left = _deadline_at - time.monotonic() - INGEST_MARGIN_S
+    if left < 1:
+        sys.exit("no time left before the run deadline to ingest; "
+                 "the next sync ingests these frames")
+    return min(limit, left)
+
+
 def main():
     # The persistent daemon (ring_daemon.py) owns the dongle while alive —
     # a one-shot sync would fight it over the serial port and the link.
@@ -220,15 +392,15 @@ def main():
         print("ring daemon is running — one-shot sync skipped")
         return 0
     try:
-        LOCK_DIR.mkdir()
-    except FileExistsError:
-        # Stale lock (>15 min) is broken; otherwise a sync is already running.
-        age = time.time() - LOCK_DIR.stat().st_mtime
-        if age < 900:
-            print("another sync is running, skipping")
+        if not take_lock():
             return 0
-        LOCK_DIR.rmdir()
-        LOCK_DIR.mkdir()
+    except LockError as e:
+        record_skip("lock_error", str(e))
+        return 1
+    clear_skip()  # a skip reported before this run is no longer news
+    global _run_over
+    _run_over = False
+    watchdog = start_deadline()
 
     try:
         import decode_events
@@ -270,12 +442,14 @@ def main():
                                  last_error=f"{type(e).__name__}: {e}")
                     time.sleep(delay)
         if n is None:
-            raise last_exc
+            # every cycle failed (CONNECT_CYCLES >= 1, so one ran)
+            raise last_exc or RuntimeError("no connect cycle ran")
 
         write_status("syncing", phase="ingesting", frames_drained=n)
         decode_events.cmd_decode(EVENTS_FILE, decode_events.DECODED_FILE)
         decode_events.cmd_export(EVENTS_FILE, min_temp_c=20.0)
-        decode_events.cmd_ingest()
+        decode_events.cmd_ingest(
+            timeout=ingest_timeout(decode_events.INGEST_TIMEOUT_S))
 
         write_status("idle", phase=None, connected=False,
                      last_sync_ok=True, last_sync_time=now_iso(),
@@ -292,8 +466,9 @@ def main():
                      last_error=f"{type(e).__name__}: {e}")
         return 1
     finally:
+        end_run(watchdog)
         try:
-            LOCK_DIR.rmdir()
+            release_lock()
         except OSError:
             pass
 

@@ -5,7 +5,8 @@ firmware (connectivity_4.1.4_usb_with_s132_5.1.0), driven by pc-ble-driver-py.
 Port of the documented open_oura BLE conversation (tag|len|payload frames,
 AES-ECB app auth). Run inside the ring-local/nrf310 venv (Python 3.10):
 
-    nrf310/Scripts/python.exe oura_ring.py [--port COMx] <command>
+    nrf310/Scripts/python.exe oura_ring.py [--port COMx] <command>   (Windows)
+    nrf310/bin/python oura_ring.py [--port /dev/tty...] <command>   (elsewhere)
 
 Commands:
     ports              list candidate serial ports
@@ -24,6 +25,9 @@ import sys
 import time
 from pathlib import Path
 from queue import Queue, Empty
+from typing import Any
+
+from private_file import write_private
 
 HERE = Path(__file__).resolve().parent
 KEY_FILE = HERE / "oura_key.hex"
@@ -113,12 +117,13 @@ class OuraRing(BLEDriverObserver, BLEAdapterObserver):
         self.adapter.driver.observer_register(self)
         self.adapter.default_mtu = 247
         self.verbose = verbose
-        self.conn = None
-        self.conn_q = Queue()
-        self.rx = Queue()
-        self.devices = {}  # addr_str -> (name, rssi, BLEGapAddr)
-        self._target = None
-        self._connecting_addr = None
+        self.conn: int | None = None
+        self.conn_q: Queue[int] = Queue()   # conn handles from on_gap_evt_connected
+        self.rx: Queue[bytes] = Queue()     # notification payloads
+        # addr_str -> (name, rssi, BLEGapAddr)
+        self.devices: dict[str, tuple[str, int, Any]] = {}
+        self._target: str | None = None
+        self._connecting_addr: str | None = None
         self._saved_addr = ADDR_FILE.read_text().strip() if ADDR_FILE.exists() else None
 
     # --- lifecycle ---------------------------------------------------------
@@ -126,7 +131,9 @@ class OuraRing(BLEDriverObserver, BLEAdapterObserver):
         self.adapter.driver.open()
         gatt_cfg = BLEConfigConnGatt()
         gatt_cfg.att_mtu = self.adapter.default_mtu
-        gatt_cfg.tag = CFG_TAG
+        # pc-ble-driver-py reads conn_cfg_tag (default 1); the connect in
+        # on_gap_evt_adv_report passes the same CFG_TAG.
+        gatt_cfg.conn_cfg_tag = CFG_TAG
         self.adapter.driver.ble_cfg_set(BLEConfig.conn_gatt, gatt_cfg)
         self.adapter.driver.ble_enable()
         self.adapter.driver.ble_vs_uuid_add(OURA_BASE)
@@ -155,7 +162,7 @@ class OuraRing(BLEDriverObserver, BLEAdapterObserver):
           to save battery, especially after extended idle) — a single scan
           window can easily miss it, so rescan instead of giving up;
         - radio-level link failures (BLEHci.conn_failed_to_be_established)."""
-        last_err = None
+        last_err: Exception | None = None
         for attempt in range(1, attempts + 1):
             self._target = name_contains.lower()
             self._connecting_addr = None
@@ -354,7 +361,7 @@ class OuraRing(BLEDriverObserver, BLEAdapterObserver):
         try:
             ks = self.adapter.db_conns[self.conn]._keyset
             ek = ks.keys_peer.enc_key
-            BOND_FILE.write_text(json.dumps({
+            write_private(BOND_FILE, json.dumps({
                 "ediv": ek.master_id.ediv,
                 "rand": list(ek.master_id.rand),
                 "ltk": list(ek.enc_info.ltk),
@@ -735,7 +742,7 @@ def main():
                          "Delete it only if the ring was factory-reset again.")
             key = secrets.token_bytes(16)
             ring.set_auth_key(key)
-            KEY_FILE.write_text(key.hex() + "\n")
+            write_private(KEY_FILE, key.hex() + "\n")
             print(f"auth key installed and saved to {KEY_FILE}")
             ring.authenticate(key)
             print("authentication verified")

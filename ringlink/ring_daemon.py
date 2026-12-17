@@ -71,12 +71,23 @@ def release_lock():
         pass
 
 
+class PipelineError(RuntimeError):
+    """A pipeline step gave up with sys.exit (ingest failed or timed out,
+    no backend python, no export)."""
+
+
 def run_pipeline():
-    """decode -> export -> ingest (same pipeline as one-shot sync)."""
+    """decode -> export -> ingest (same pipeline as one-shot sync).
+    The steps report failure with sys.exit, made for the command line and
+    the one-shot sync. Here SystemExit would end the daemon, so it becomes
+    PipelineError, which the callers report and the loop survives."""
     import decode_events
-    decode_events.cmd_decode(EVENTS_FILE, decode_events.DECODED_FILE)
-    decode_events.cmd_export(EVENTS_FILE, min_temp_c=20.0)
-    decode_events.cmd_ingest()
+    try:
+        decode_events.cmd_decode(EVENTS_FILE, decode_events.DECODED_FILE)
+        decode_events.cmd_export(EVENTS_FILE, min_temp_c=20.0)
+        decode_events.cmd_ingest()
+    except SystemExit as e:
+        raise PipelineError(str(e)) from e
     decode_events.rotate_events(EVENTS_FILE)
 
 

@@ -6,7 +6,7 @@ import { Calendar } from "@/components/ui/calendar";
 import { Calendar as CalendarIcon, ArrowRight, Lock } from "lucide-react";
 import { format, parseISO, subDays, subHours, subMinutes, subYears, isValid, parse } from "date-fns";
 import { isIntradayKey } from "@/lib/utils";
-import type { WidgetInstance } from "@/types";
+import type { DateRange, WidgetInstance } from "@/types";
 
 interface DateRangeSelectorProps {
     widget: WidgetInstance;
@@ -91,7 +91,7 @@ export function DateRangeSelector({ widget, onUpdate, selectedDate = new Date(),
 
 
 
-    const parseInput = (input: string): { date?: Date, isRelative?: boolean, value?: number, unit?: string, keyword?: string } => {
+    const parseInput = (input: string): { date?: Date, isRelative?: boolean, value?: number, unit?: DateRange['unit'], keyword?: string } => {
         const lower = input.toLowerCase().trim();
 
         // Keywords
@@ -137,7 +137,7 @@ export function DateRangeSelector({ widget, onUpdate, selectedDate = new Date(),
                     dateRange: {
                         type: 'relative',
                         value: from.value,
-                        unit: from.unit as any,
+                        unit: from.unit,
                         anchor: to.keyword === 'selection' ? 'selected_date' : 'today'
                     }
                 }
@@ -185,15 +185,15 @@ export function DateRangeSelector({ widget, onUpdate, selectedDate = new Date(),
         }
     };
 
-    const handlePreset = (type: any, value?: number, unit?: string, anchor?: string) => {
+    const handlePreset = (type: DateRange['type'], value?: number, unit?: DateRange['unit'], anchor?: DateRange['anchor']) => {
         onUpdate({
             config: {
                 ...widget.config,
                 dateRange: {
                     type,
                     value,
-                    unit: unit as any,
-                    anchor: anchor as any
+                    unit,
+                    anchor
                 }
             }
         });

@@ -22,7 +22,7 @@ ChartJS.register(
 );
 
 interface RadarChartCanvasProps {
-    data: any[];
+    data: Record<string, unknown>[];
     dataKey: string;
     axisKey?: string;
     color?: string;

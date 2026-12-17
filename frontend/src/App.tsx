@@ -9,6 +9,7 @@ import { WidgetEditorPanel } from "@/components/dashboard/WidgetEditorPanel";
 import { ChatPanel } from "@/components/dashboard/ChatPanel";
 import { useChat } from "@/hooks/useChat";
 import { ChatPage } from "@/components/dashboard/ChatPage";
+import type { Layout } from "react-grid-layout/legacy";
 
 function DashboardApp() {
   const {
@@ -41,7 +42,7 @@ function DashboardApp() {
   // Chat State
   const { messages, isLoading, sendMessage, clearHistory } = useChat();
 
-  const handleLayoutChange = (newLayout: any[]) => {
+  const handleLayoutChange = (newLayout: Layout) => {
     updateActiveDashboard({ layout: newLayout });
   };
 

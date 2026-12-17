@@ -20,9 +20,9 @@ export default defineConfig([
       globals: globals.browser,
     },
     rules: {
-      // Large legacy surface of `any` in widget/data plumbing; keep visible
-      // as warnings while errors stay reserved for real defects.
-      '@typescript-eslint/no-explicit-any': 'warn',
+      // The frontend is free of `any`; keep it that way. Data from the API
+      // is `unknown` and narrowed where it is read.
+      '@typescript-eslint/no-explicit-any': 'error',
     },
   },
   {

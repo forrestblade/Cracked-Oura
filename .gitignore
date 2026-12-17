@@ -10,6 +10,8 @@ __pycache__/
 *.py[cod]
 *$py.class
 venv/
+# a venv linked in from another worktree is a file, which venv/ misses
+backend/venv
 .venv/
 .pytest_cache/
 *.sqlite
@@ -31,16 +33,25 @@ ringlink/ring_bond.json
 ringlink/ring_addr.txt
 # Personal biometric data & runtime state
 ringlink/events.jsonl
+ringlink/events.archive.jsonl
 ringlink/decoded_events.jsonl
 ringlink/battery_log.jsonl
 ringlink/ring_status.json
 ringlink/export/
 ringlink/sync.log
+ringlink/.sync.flock
+# left by older versions (a lock directory and its moved-aside copies)
 ringlink/.sync.lock
+ringlink/.sync.lock.stale-*
+ringlink/sync_skip.json
 ringlink/.daemon.lock
 ringlink/daemon.log
 ringlink/ring_cursor.txt
 ringlink/soft_reset.request
+ringlink/dongle_reset.request
+# atomic-write temporaries (events.tmp, ring_status.tmp, ring_cursor.tmp,
+# sync_skip.tmp, daemon.log.tmp) hold the same data as the files above
+ringlink/*.tmp
 # Personal profile + nightly baselines (biometric data)
 ringlink/profile.json
 ringlink/baselines.json

@@ -47,7 +47,8 @@ class Activity(Base):
     # Detailed Data Sequences
     class_5_min: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     met: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
-    stress: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    # A list of {timestamp, stress, recovery} samples (see ActivityResponse).
+    stress: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
 
     # Activity Stats
     high_activity_met_minutes: Mapped[Optional[int]] = mapped_column(

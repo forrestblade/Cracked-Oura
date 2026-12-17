@@ -1,3 +1,5 @@
+import type { Layout } from 'react-grid-layout/legacy';
+
 export interface WidgetConfig {
     color?: string;
     showLegend?: boolean;
@@ -12,8 +14,11 @@ export interface WidgetConfig {
         unit?: 'days' | 'weeks' | 'months' | 'hours' | 'minutes' | 'years';
         anchor?: 'today' | 'selected_date';
     };
-    [key: string]: any;
+    unit?: string;
+    [key: string]: unknown;
 }
+
+export type DateRange = NonNullable<WidgetConfig['dateRange']>;
 
 export interface WidgetInstance {
     id: string;
@@ -24,20 +29,9 @@ export interface WidgetInstance {
     config: WidgetConfig;
 }
 
-export interface DashboardRow {
-    id: string;
-    widgets: WidgetInstance[];
-}
-
-export interface DashboardConfig {
-    id: string;
-    title: string;
-    rows: DashboardRow[];
-}
-
 export interface Dashboard {
     id: string;
     name: string;
     widgets: WidgetInstance[];
-    layout: any[];
+    layout: Layout;
 }

@@ -34,7 +34,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
             await api.createTag({ tag_type_code: tagType, comment: tagComment || undefined, start_time: tagTime });
             addLog(`Tag saved: ${tagType}${tagComment ? ` (${tagComment})` : ''}`);
             setTagComment('');
-        } catch (err: any) { setError(err.message); }
+        } catch (err) { setError((err as Error).message); }
         finally { setLoading(false); }
     };
 
@@ -49,7 +49,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                 start_time: toLocalIso(start), end_time: toLocalIso(end),
             });
             addLog(`Workout saved: ${woActivity} ${woMinutes} min ≈ ${res.calories} kcal (${res.hr_samples} HR samples)`);
-        } catch (err: any) { setError(err.message); }
+        } catch (err) { setError((err as Error).message); }
         finally { setLoading(false); }
     };
 
@@ -231,8 +231,8 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                                             alert("Layout imported successfully! The page will reload.");
                                             window.location.reload();
                                             el.value = "";
-                                        } catch (e: any) {
-                                            alert("Import Failed: " + e.message);
+                                        } catch (e) {
+                                            alert("Import Failed: " + (e as Error).message);
                                         }
                                     }}
                                 >

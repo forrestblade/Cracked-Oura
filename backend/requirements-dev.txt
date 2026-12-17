@@ -1,0 +1,9 @@
+# Runtime and test requirements, plus the type checker and the stubs it
+# needs for the backend's third-party imports.
+-r requirements.txt
+mypy>=2.4,<3
+pandas-stubs
+types-requests
+# for mypy on ringlink/: oura_ring.py imports pyserial and cryptography
+types-pyserial
+cryptography

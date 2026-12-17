@@ -1,6 +1,6 @@
 import pandas as pd
-import uuid
 import logging
+from typing import Sequence
 from datetime import datetime
 from backend.src.models import Sleep, SleepSession
 from backend.src.ingestion.base import IngestionBase
@@ -9,11 +9,14 @@ logger = logging.getLogger("SleepProcessor")
 
 
 class SleepProcessor(IngestionBase):
-    def process_sleep(self, df: pd.DataFrame):
+    def process_sleep(self, df: pd.DataFrame, keep: Sequence[str] = ()):
+        """Upserts df's rows on day. A stored day keeps its keep columns:
+        those of a merged file this import gave no rows."""
         records = []
-        for _, row in df.iterrows():
-            day_val = self._parse_date(row.get("day"))
+        days = self._date_values(df, "day")
+        for row, day_val in zip(self._rows(df), days):
             if not day_val:
+                self._skip()
                 continue
 
             # Handle merged fields
@@ -33,17 +36,9 @@ class SleepProcessor(IngestionBase):
 
             breathing_index = self._parse_int(row.get("breathing_disturbance_index"))
 
-            # Robust ID generation
-            id_val = row.get("id")
-            if (
-                pd.isna(id_val)
-                or str(id_val).lower() == "nan"
-                or str(id_val).strip() == ""
-            ):
-                id_val = str(uuid.uuid4())
-
-            rec = Sleep(
-                id=str(id_val),
+            rec = self._record(
+                Sleep,
+                id=self._row_id(row),
                 day=day_val,
                 score=self._parse_int(row.get("score")),
                 # timestamp field removed from model, ignoring here if present
@@ -57,7 +52,7 @@ class SleepProcessor(IngestionBase):
                 breathing_disturbance_index=breathing_index,
             )
             records.append(rec)
-        self._upsert(Sleep, records, ["day"])
+        self._upsert(Sleep, records, ["day"], keep=keep)
 
     def process_sleep_session(self, file_path: str):
         df = self._read_csv_robust(file_path)
@@ -65,25 +60,32 @@ class SleepProcessor(IngestionBase):
             return
 
         records = []
-        for _, row in df.iterrows():
-            if pd.isna(row.get("day")):
+        days = self._date_values(df, "day")
+        starts = self._datetime_values(df, "bedtime_start")
+        ends = self._datetime_values(df, "bedtime_end")
+        for row, day_val, bedtime_start, bedtime_end in zip(
+            self._rows(df), days, starts, ends
+        ):
+            # day is NOT NULL: a blank or unreadable one failed the file
+            if not day_val:
+                self._skip()
                 continue
 
             try:
-                bedtime_start = self._parse_datetime(row.get("bedtime_start"))
                 if not bedtime_start:
-                    day_val = self._parse_date(row.get("day"))
                     if day_val:
                         bedtime_start = datetime.combine(day_val, datetime.min.time())
 
                 if not bedtime_start:
+                    self._skip()
                     continue
 
-                sleep = SleepSession(
-                    id=str(row.get("id", uuid.uuid4())),
-                    day=self._parse_date(row.get("day")),
+                sleep = self._record(
+                    SleepSession,
+                    id=self._row_id(row),
+                    day=day_val,
                     start_time=bedtime_start,
-                    end_time=self._parse_datetime(row.get("bedtime_end")),
+                    end_time=bedtime_end,
                     type=row.get("type"),
                     efficiency=self._parse_int(row.get("efficiency")),
                     latency=self._parse_int(row.get("latency")),
@@ -110,7 +112,7 @@ class SleepProcessor(IngestionBase):
                     ),
                     # Detailed fields
                     average_breath=self._parse_float(row.get("average_breath")),
-                    bedtime_end=self._parse_datetime(row.get("bedtime_end")),
+                    bedtime_end=bedtime_end,
                     bedtime_start=bedtime_start,
                     lowest_heart_rate=self._parse_int(row.get("lowest_heart_rate")),
                     low_battery_alert=(
@@ -137,6 +139,7 @@ class SleepProcessor(IngestionBase):
                 records.append(sleep)
             except Exception as e:
                 logger.error(f"Error parsing sleep_session row: {e}")
+                self._skip()
                 continue
 
         self._upsert(SleepSession, records, ["id"])

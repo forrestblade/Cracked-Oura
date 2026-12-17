@@ -7,7 +7,7 @@ Pipeline:
     -> decode   : decoded_events.jsonl (typed records + resolved UTC time)
     -> export   : export/oura-export/*.csv + export/oura_export_ring.zip
     -> ingest   : run Cracked-Oura's own OuraParser on the zip (its venv,
-                  its SQLite DB in %APPDATA%/CrackedOura)
+                  its SQLite DB in the app data folder, see backend/src/paths.py)
 
 Decoders vendored from LogosIsLife/open_ring (GPL-3.0) in ./openring/.
 Time resolution per open_ring PROTOCOL.md §7 (single anchor, 100 ms/tick,
@@ -77,17 +77,28 @@ def load_records(events_path: Path):
     session's max means the ring restarted (and possibly wiped history).
     """
     # Pass 1: raw rows -> drain sessions (split on >120 s host-ts gaps)
+    # A drain killed mid-write leaves half a line, and the next drain appends
+    # onto it. Skip such lines instead of failing every later decode.
     rows = []
+    bad = 0
     with events_path.open() as fh:
         for lineno, line in enumerate(fh, 1):
             line = line.strip()
             if not line:
                 continue
-            row = json.loads(line)
+            try:
+                row = json.loads(line)
+                row["ts"] = float(row["ts"])
+                bytes.fromhex(row["raw"])
+            except (ValueError, KeyError, TypeError):
+                bad += 1
+                continue
             row["lineno"] = lineno
             rows.append(row)
+    if bad:
+        print(f"  [decode] skipped {bad} unreadable line(s) in {events_path.name}")
 
-    sessions = []
+    sessions: list[list[dict]] = []
     for row in rows:
         if not sessions or row["ts"] - sessions[-1][-1]["ts"] > 120:
             sessions.append([])
@@ -148,7 +159,10 @@ def resolve_times(records):
     """
     # --- segment on restarts: boot-generation change (reboot detected at
     # drain-session level) OR in-stream 0x41 with ring_time regression ---
-    segments, cur, prev_rt, cur_gen = [], [], None, None
+    segments: list[list[dict]] = []
+    cur: list[dict] = []
+    prev_rt: int | None = None
+    cur_gen = None
     for rec in records:
         rt = rec["ring_time"]
         gen = rec.get("generation", 0)
@@ -252,7 +266,7 @@ def cmd_decode(events_path: Path, out_path: Path):
                 "type": f"0x{rec['type']:02x}" if isinstance(rec["type"], int) else rec["type"],
                 "name": rec["name"], "data": rec["data"],
             }) + "\n")
-    counts = {}
+    counts: dict[str, int] = {}
     for rec in records:
         counts[rec["name"]] = counts.get(rec["name"], 0) + 1
     print(f"{len(records)} unique records -> {out_path}")
@@ -333,9 +347,13 @@ def cmd_export(events_path: Path, min_temp_c: float):
             line = line.strip()
             if not line:
                 continue
-            row = json.loads(line)
-            ts_ms = int(row["ts"]) * 1000
-            batt_rows[ts_ms] = [iso_local(ts_ms), int(row["level"]), 0, 0]
+            try:  # a torn line (killed mid-write) must not stop the export
+                row = json.loads(line)
+                ts_ms = int(row["ts"]) * 1000
+                level = int(row["level"])
+            except (ValueError, KeyError, TypeError):
+                continue
+            batt_rows[ts_ms] = [iso_local(ts_ms), level, 0, 0]
     charging = 0
     for rec in records:
         if rec["type"] in (0x45, 0x53):  # state change / wear event
@@ -491,14 +509,58 @@ def rotate_events(events_path: Path = EVENTS_FILE):
           f"{len(keep)} kept live")
 
 
-def cmd_ingest():
-    venv_py = CRACKED / "backend" / "venv" / "Scripts" / "python.exe"
+BACKEND_VENV = CRACKED / "backend" / "venv"
+BACKEND_PYTHON_ENV = "CRACKED_OURA_PYTHON"
+
+
+def backend_python() -> Path | None:
+    """Interpreter with the backend's requirements: CRACKED_OURA_PYTHON, then
+    backend/venv's own python for this OS, else None. Never the running
+    interpreter: this runs in ringlink's venv, which has no pandas or
+    SQLAlchemy, so the ingest would only fail later with an import error."""
+    from pyexe import venv_python
+    return venv_python(BACKEND_VENV, BACKEND_PYTHON_ENV, fallback=False)
+
+
+# How long the ingest child may run before it is killed. A normal ingest
+# of a few days of frames takes seconds; 10 min means it is stuck (a
+# locked database, a hung import), and a stuck child would otherwise hold
+# up the daemon's loop for good, or outlive a one-shot sync that its run
+# deadline ended (os._exit does not take children with it). sync_ring
+# passes a shorter limit when less of its run deadline is left.
+INGEST_TIMEOUT_S = 10 * 60
+
+
+def cmd_ingest(timeout: float | None = None):
+    """Import the export zip into the Cracked-Oura DB in the backend's
+    interpreter. The child is killed after `timeout` seconds
+    (INGEST_TIMEOUT_S when None) and the run exits saying so; SQLite rolls
+    back whatever the killed child had not committed."""
+    if timeout is None:
+        timeout = INGEST_TIMEOUT_S
+    venv_py = backend_python()
+    if venv_py is None:
+        sub = ("Scripts", "python.exe") if sys.platform == "win32" else ("bin", "python")
+        sys.exit(f"Cracked-Oura backend python not found: "
+                 f"{BACKEND_VENV.joinpath(*sub)} does not exist "
+                 f"(set {BACKEND_PYTHON_ENV} or create {BACKEND_VENV})")
     if not venv_py.exists():
-        sys.exit(f"Cracked-Oura venv python not found: {venv_py}")
+        sys.exit(f"Cracked-Oura backend python not found: {venv_py} "
+                 f"(from {BACKEND_PYTHON_ENV}) does not exist")
     if not EXPORT_ZIP.exists():
         sys.exit(f"run `export` first — {EXPORT_ZIP} missing")
     code = INGEST_SNIPPET.format(cracked=CRACKED, zip=EXPORT_ZIP)
-    r = subprocess.run([str(venv_py), "-c", code], capture_output=True, text=True)
+    try:
+        r = subprocess.run([str(venv_py), "-c", code], capture_output=True,
+                           text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        # run() has killed and reaped the child; pass on what it printed.
+        for out, stream in ((e.stdout, sys.stdout), (e.stderr, sys.stderr)):
+            if out:
+                stream.write(out if isinstance(out, str)
+                             else out.decode(errors="replace"))
+        sys.exit(f"ingest stopped after {timeout:g} s without finishing; "
+                 "the next run ingests again")
     sys.stdout.write(r.stdout)
     sys.stderr.write(r.stderr)
     if r.returncode != 0:

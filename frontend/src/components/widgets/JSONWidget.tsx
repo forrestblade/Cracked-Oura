@@ -4,12 +4,12 @@ import { cn } from "@/lib/utils";
 import { ChevronRight, ChevronDown, Loader2 } from "lucide-react";
 
 interface JSONWidgetProps {
-    data: any;
+    data: unknown;
     date?: string;
     fetchFullDump?: boolean;
 }
 
-const JsonNode = ({ label, data, level = 0 }: { label: string, data: any, level?: number }) => {
+const JsonNode = ({ label, data, level = 0 }: { label: string, data: unknown, level?: number }) => {
     const [isOpen, setIsOpen] = useState(false);
     const isObject = data !== null && typeof data === 'object';
     const isEmpty = isObject && Object.keys(data).length === 0;
@@ -59,7 +59,7 @@ const JsonNode = ({ label, data, level = 0 }: { label: string, data: any, level?
 };
 
 export function JSONWidget({ data, date, fetchFullDump }: JSONWidgetProps) {
-    const [fullData, setFullData] = useState<any>(null);
+    const [fullData, setFullData] = useState<unknown>(null);
     const [loading, setLoading] = useState(false);
 
     // Standard fetch-on-mount pattern; the sync setLoading(true) kickoff is

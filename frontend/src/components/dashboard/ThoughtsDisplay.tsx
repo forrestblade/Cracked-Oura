@@ -1,53 +1,44 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Terminal, Database } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type { AdvisorThought } from "@/lib/api";
+import { sqlHeading, sqlRuns } from "@/lib/thoughts";
 
-export function ThoughtsDisplay({ thoughts }: { thoughts: any[] }) {
+export function ThoughtsDisplay({ thoughts }: { thoughts: AdvisorThought[] }) {
     const [isOpen, setIsOpen] = useState(false);
 
-    // Find SQL query
-    const sqlStep = thoughts.find(t => t.tool === 'run_sql');
-    const sqlQuery = sqlStep?.params?.query;
+    const runs = sqlRuns(thoughts);
 
     return (
         <div className="w-full max-w-2xl bg-card border rounded-lg overflow-hidden text-sm mt-3">
-            {/* SQL Query Preview (Always visible if exists) */}
-            {sqlQuery && (
+            {/* SQL Query Preview: every query the analyst asked for, always visible */}
+            {runs.length > 0 && (
                 <div className="bg-muted/30 p-3 border-b font-mono text-xs">
                     <div className="flex items-center gap-2 text-muted-foreground mb-2">
                         <Database className="h-3 w-3" />
-                        <span className="font-semibold">SQL Query Executed</span>
+                        <span className="font-semibold">
+                            {sqlHeading(runs)}
+                        </span>
                     </div>
-                    <div className="text-blue-500 dark:text-blue-400 overflow-x-auto whitespace-pre-wrap bg-background p-2 rounded border">
-                        {sqlQuery}
+                    <div className="space-y-2">
+                        {runs.map((run, i) => (
+                            <div key={i} className="bg-background p-2 rounded border">
+                                <div className={cn(
+                                    "overflow-x-auto whitespace-pre-wrap",
+                                    run.ok ? "text-blue-500 dark:text-blue-400" : "text-muted-foreground line-through"
+                                )}>
+                                    {run.query}
+                                </div>
+                                {!run.ok && (
+                                    <div className="mt-1 text-red-600 dark:text-red-400 whitespace-pre-wrap">
+                                        Not run{run.error ? `: ${run.error}` : ""}
+                                    </div>
+                                )}
+                            </div>
+                        ))}
                     </div>
                 </div>
             )}
-
-            {/* Python Code Preview (Always visible if exists) */}
-            {thoughts.filter(t => t.tool === 'run_python').map((step, i) => {
-                // Find the result (usually the next step)
-                const resultStep = thoughts.find(t => t.step === step.step + 1 && t.type === 'tool_result');
-                return (
-                    <div key={i} className="bg-muted/30 p-3 border-b font-mono text-xs">
-                        <div className="flex items-center gap-2 text-muted-foreground mb-2">
-                            <Terminal className="h-3 w-3 text-yellow-600 dark:text-yellow-500" />
-                            <span className="font-semibold">Python Analysis</span>
-                        </div>
-                        <div className="space-y-2">
-                            <div className="text-yellow-600 dark:text-yellow-400 overflow-x-auto whitespace-pre-wrap bg-background p-2 rounded border">
-                                {step.params?.code}
-                            </div>
-                            {resultStep && (
-                                <div className="text-muted-foreground overflow-x-auto whitespace-pre-wrap bg-background/50 p-2 rounded border border-dashed">
-                                    <span className="text-[10px] uppercase tracking-wider font-semibold text-muted-foreground/70 block mb-1">Result</span>
-                                    {typeof resultStep.content === 'string' ? resultStep.content : JSON.stringify(resultStep.content)}
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                );
-            })}
 
             {/* Collapsible Internal Monologue */}
             <div>
@@ -74,7 +65,7 @@ export function ThoughtsDisplay({ thoughts }: { thoughts: any[] }) {
     );
 }
 
-function ThoughtStep({ step }: { step: any }) {
+function ThoughtStep({ step }: { step: AdvisorThought }) {
     const [isExpanded, setIsExpanded] = useState(false);
     const content = typeof step.content === 'string' ? step.content : JSON.stringify(step.content, null, 2);
     const isLong = content.split('\n').length > 10;

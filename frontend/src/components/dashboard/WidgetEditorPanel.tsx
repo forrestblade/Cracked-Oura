@@ -9,6 +9,7 @@ import { cn, isIntradayKey } from "@/lib/utils";
 import { DataFieldSelector } from "./DataFieldSelector";
 import type { WidgetInstance } from "@/types";
 
+type WidgetType = "score" | "trend" | "metric" | "bar" | "radar" | "json" | "table";
 
 interface WidgetEditorPanelProps {
     onClose: () => void;
@@ -19,7 +20,7 @@ interface WidgetEditorPanelProps {
 
 export function WidgetEditorPanel({ onClose, onSave, onChange, widget }: WidgetEditorPanelProps) {
     const [title, setTitle] = useState("");
-    const [type, setType] = useState<"score" | "trend" | "metric" | "bar" | "radar" | "json" | "table">("score");
+    const [type, setType] = useState<WidgetType>("score");
     const [dataKey, setDataKey] = useState("");
     const [dataKeys, setDataKeys] = useState<string[]>([]);
     const [color, setColor] = useState("#8AB4F8");
@@ -29,12 +30,13 @@ export function WidgetEditorPanel({ onClose, onSave, onChange, widget }: WidgetE
     const [showPoints, setShowPoints] = useState(false);
 
     // Intentional prop->state hydration: the editor form re-seeds whenever a
-    // different widget is opened for editing.
-    /* eslint-disable react-hooks/set-state-in-effect */
+    // different widget is opened for editing, and only then: re-seeding on
+    // every change to the widget would overwrite what the user is typing.
+    /* eslint-disable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
     useEffect(() => {
         if (widget) {
             setTitle(widget.title);
-            setType(widget.type as any);
+            setType(widget.type as WidgetType);
             setDataKey(widget.config.dataKey || "");
             setDataKeys(widget.config.dataKeys || (widget.config.dataKey ? [widget.config.dataKey] : []));
             setColor(widget.config.color || "#8AB4F8");
@@ -63,7 +65,7 @@ export function WidgetEditorPanel({ onClose, onSave, onChange, widget }: WidgetE
             setEndDate("");
         }
     }, [widget?.id]); // Only reset when widget ID changes, not on every update
-    /* eslint-enable react-hooks/set-state-in-effect */
+    /* eslint-enable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
 
     // Helper to update parent
     const updateWidget = (updates: Partial<WidgetInstance>) => {

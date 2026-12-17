@@ -1,6 +1,6 @@
 # SESSION HANDOFF — 2026-07-21 evening (ring crash day)
 
-> Read this FIRST. `ringlink/HANDOFF.md` is the deep protocol/history doc;
+> Read this FIRST. `ringlink-HANDOFF.md` (same folder) is the deep protocol/history doc;
 > this file is the state of the world as of ~18:11 CDT 2026-07-21.
 
 ## CURRENT STATE: ✅ ALL GREEN (verify before trusting)

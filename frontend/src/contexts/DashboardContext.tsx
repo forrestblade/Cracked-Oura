@@ -1,8 +1,10 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
 import type { WidgetInstance, Dashboard } from '@/types';
+import type { Layout } from 'react-grid-layout/legacy';
 import { useOuraData } from '@/hooks/useOuraData';
 import { useDashboardPersistence } from '@/hooks/useDashboardPersistence';
 import { format } from 'date-fns';
+import { followToday, watchLocalDay } from '@/lib/local-day';
 
 // Initial empty dashboard skeleton
 const EMPTY_DASHBOARD: Dashboard = {
@@ -27,7 +29,7 @@ interface DashboardContextType {
 
     // Layout/Widget State (for active dashboard)
     widgets: WidgetInstance[];
-    layout: any[];
+    layout: Layout;
     updateActiveDashboard: (updates: Partial<Dashboard>) => void;
 
     // UI State
@@ -49,7 +51,7 @@ interface DashboardContextType {
     // Data State
     selectedDate: Date;
     setSelectedDate: (date: Date) => void;
-    data: any;
+    data: ReturnType<typeof useOuraData>;
 }
 
 const DashboardContext = createContext<DashboardContextType | undefined>(undefined);
@@ -93,6 +95,12 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
         }
     }, [savedDashboards, savedActiveDashboardId]);
     /* eslint-enable react-hooks/set-state-in-effect */
+
+    // At local midnight, a user looking at today moves on to the new today;
+    // a day they picked themselves stays selected.
+    useEffect(() => watchLocalDay((previousToday, now) => {
+        setSelectedDate(selected => followToday(selected, previousToday, now));
+    }), []);
 
     // Resize trigger on panel change
     useEffect(() => {

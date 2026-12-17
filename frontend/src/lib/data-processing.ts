@@ -1,6 +1,18 @@
 import { parseISO, addDays, format, startOfWeek, startOfMonth, startOfYear, differenceInDays } from 'date-fns';
 import type { TimeSeriesPoint, NormalizedData } from '@/types/data';
 
+// A row from /api/query: a date plus one value per requested path.
+export type DatedRow = { date: string } & Record<string, unknown>;
+
+// One intraday sample as the API nests it (heart rate, HRV, MET and so on).
+interface IntradayItem {
+    timestamp?: string;
+    bpm?: number | null;
+    score?: number | null;
+    value?: number | null;
+    average?: number | null;
+}
+
 export type AggregationInterval = 'week' | 'month' | 'year';
 export type AggregationMethod = 'avg' | 'median' | 'sum' | 'last';
 
@@ -118,14 +130,22 @@ export function aggregateDailySeries(
     });
 }
 
+// A row the chart can place: its date is a string parseISO can read.
+// ring_configuration rows come back with date null, and a bad date in the
+// middle of daily rows would stall the day-filling loop below.
+function hasReadableDate(row: DatedRow | null | undefined): row is DatedRow {
+    return typeof row?.date === 'string' && !Number.isNaN(parseISO(row.date).getTime());
+}
+
 export function normalizeTimeSeriesData(
-    data: any[],
+    data: DatedRow[],
     primaryKey: string,
     selectedDayIndex: number | null = null,
     requestedStart?: string,
     requestedEnd?: string
 ): NormalizedData {
-    if ((!data || data.length === 0) && (!requestedStart || !requestedEnd)) {
+    data = (data || []).filter(hasReadableDate);
+    if (data.length === 0 && (!requestedStart || !requestedEnd)) {
         return { data: [], isIntraday: false };
     }
 
@@ -138,7 +158,7 @@ export function normalizeTimeSeriesData(
         if (typeof firstVal === 'string') {
             try { firstVal = JSON.parse(firstVal); } catch { /* not JSON */ }
         }
-        const isIntradayNested = Array.isArray(firstVal) || (typeof firstVal === 'object' && firstVal !== null && Array.isArray((firstVal as any).items));
+        const isIntradayNested = Array.isArray(firstVal) || (typeof firstVal === 'object' && firstVal !== null && Array.isArray((firstVal as { items?: unknown }).items));
         isFlatIntraday = data[0]?.date?.includes('T');
         isIntraday = isIntradayNested || isFlatIntraday;
     }
@@ -146,16 +166,13 @@ export function normalizeTimeSeriesData(
     // --- CASE 1: DAILY DATA ---
     if (!isIntraday) {
         // Sort data by date
-        const sorted = [...(data || [])].sort((a: any, b: any) => new Date(a.date).getTime() - new Date(b.date).getTime());
+        const sorted = [...(data || [])].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
-        // Determine boundaries
-        let startDateStr = sorted.length > 0 ? sorted[0].date.split('T')[0] : (requestedStart || new Date().toISOString().split('T')[0]);
-        let endDateStr = sorted.length > 0 ? sorted[sorted.length - 1].date.split('T')[0] : (requestedEnd || new Date().toISOString().split('T')[0]);
-
-        // Override with requested dates if provided (strip any time part —
-        // the daily branch works on whole days only)
-        if (requestedStart) startDateStr = requestedStart.split('T')[0];
-        if (requestedEnd) endDateStr = requestedEnd.split('T')[0];
+        // Boundaries: the requested days, else the data's own first and
+        // last day (with no data both were requested, see the top). Any
+        // time part is dropped: the daily branch works on whole days only.
+        const startDateStr = (requestedStart || sorted[0].date).split('T')[0];
+        const endDateStr = (requestedEnd || sorted[sorted.length - 1].date).split('T')[0];
 
         const filledData: TimeSeriesPoint[] = [];
         let current = parseISO(startDateStr);
@@ -170,7 +187,8 @@ export function normalizeTimeSeriesData(
             const itemDateStr = item ? (item.date.includes('T') ? item.date.split('T')[0] : item.date) : '';
 
             if (item && itemDateStr === dateStr) {
-                filledData.push(item);
+                // Daily rows are passed through as they came from the API.
+                filledData.push(item as TimeSeriesPoint);
                 dataIndex++;
                 // Handle duplicates if any
                 while (sorted[dataIndex] && (sorted[dataIndex].date.includes('T') ? sorted[dataIndex].date.split('T')[0] : sorted[dataIndex].date) === dateStr) {
@@ -188,7 +206,7 @@ export function normalizeTimeSeriesData(
                     date: dateStr,
                     value: null,
                     [primaryKey]: null
-                } as any);
+                });
             }
 
             // Increment day safely
@@ -199,13 +217,13 @@ export function normalizeTimeSeriesData(
     }
 
     // --- CASE 2: INTRADAY DATA ---
-    let rawItems: any[] = [];
+    let rawItems: unknown[] | undefined = [];
     let targetIndex = 0;
-    let dayData: any = {};
+    let dayData: Partial<DatedRow> = {};
 
     if (isFlatIntraday) {
         // Flat data (e.g. heart_rate from useMultiOuraQuery)
-        rawItems = data.map((d: any) => {
+        rawItems = data.map((d) => {
             const val = d[primaryKey];
             if (val === undefined || val === null) return null;
             if (typeof val === 'object') return { ...val, timestamp: d.date };
@@ -224,7 +242,7 @@ export function normalizeTimeSeriesData(
         if (typeof val === 'string') {
             try { val = JSON.parse(val); } catch { /* not JSON */ }
         }
-        rawItems = Array.isArray(val) ? val : (val as any)?.items;
+        rawItems = Array.isArray(val) ? val : (val as { items?: unknown[] } | null | undefined)?.items;
     }
 
     if (!rawItems || !Array.isArray(rawItems)) {
@@ -232,26 +250,30 @@ export function normalizeTimeSeriesData(
     }
 
     // Process Items: Linear Grid Generation
-    // We only support timestamped data now.
-    const hasExplicitTimestamp = rawItems[0] && typeof rawItems[0] === 'object' && 'timestamp' in rawItems[0];
+    // We only support timestamped data now. Look at every sample, not just
+    // the first: samples without a usable timestamp are dropped below.
+    const hasExplicitTimestamp = rawItems.some(
+        (item) => typeof item === 'object' && item !== null && 'timestamp' in item
+    );
     const chartData: TimeSeriesPoint[] = [];
 
     if (hasExplicitTimestamp) {
         // 1. Parse all items and sort by time
-        const itemsWithTime = rawItems.map((val: any) => {
+        const itemsWithTime = rawItems.map((val: unknown) => {
+            const obj = typeof val === 'object' && val !== null ? val as IntradayItem : null;
             let time = 0;
-            if (val && typeof val === 'object' && val.timestamp) {
-                time = parseISO(val.timestamp).getTime();
+            if (obj && obj.timestamp) {
+                time = parseISO(obj.timestamp).getTime();
             }
 
             // Extract numeric value
-            let numericVal = val;
-            if (typeof val === 'object' && val !== null) {
-                numericVal = val.bpm ?? val.score ?? val.value ?? val.average ?? null;
+            let numericVal = val as number | null;
+            if (obj) {
+                numericVal = obj.bpm ?? obj.score ?? obj.value ?? obj.average ?? null;
             }
 
             return { time, val: numericVal, original: val };
-        }).filter(i => i.time > 0).sort((a: any, b: any) => a.time - b.time);
+        }).filter(i => i.time > 0).sort((a, b) => a.time - b.time);
 
         if (itemsWithTime.length > 0 || (requestedStart && requestedEnd)) {
             // Determine start/end times
@@ -293,8 +315,9 @@ export function normalizeTimeSeriesData(
                 24 * 60 * 60 * 1000   // 1 day
             ];
 
-            // Find smallest interval that keeps points under MAX_POINTS
-            let INTERVAL = INTERVALS[0];
+            // Find smallest interval that keeps points under MAX_POINTS; past
+            // about 5.5 years even a day is too fine, so use a day anyway.
+            let INTERVAL = INTERVALS[INTERVALS.length - 1];
             for (const interval of INTERVALS) {
                 if (interval >= minInterval) {
                     INTERVAL = interval;
@@ -304,22 +327,29 @@ export function normalizeTimeSeriesData(
 
             let itemIndex = 0;
 
-            // 2. Iterate from start to end in 5-minute steps
+            // 2. Iterate from start to end, one slot per INTERVAL. Slot t
+            // owns the samples in (t - INTERVAL/2, t + INTERVAL/2] and shows
+            // the one nearest t.
             for (let t = startTimeMs; t <= endTimeMs; t += INTERVAL) {
-                // Find if there is a data point close to this time (within +/- 2.5 mins)
                 let foundItem = null;
 
-                // Advance itemIndex to current time window
-                while (itemIndex < itemsWithTime.length && itemsWithTime[itemIndex].time < t - INTERVAL / 2) {
+                // Skip samples that belong to earlier slots
+                while (itemIndex < itemsWithTime.length && itemsWithTime[itemIndex].time <= t - INTERVAL / 2) {
                     itemIndex++;
                 }
 
-                // Check if current item matches
-                if (itemIndex < itemsWithTime.length) {
-                    const itemTime = itemsWithTime[itemIndex].time;
-                    if (Math.abs(itemTime - t) <= INTERVAL / 2) {
-                        foundItem = itemsWithTime[itemIndex];
-                    }
+                // The first sample left can be almost half a slot early (on a
+                // 30-minute grid, 15 minutes); move on to the nearest one.
+                let nearest = itemIndex;
+                while (
+                    nearest + 1 < itemsWithTime.length &&
+                    Math.abs(itemsWithTime[nearest + 1].time - t) < Math.abs(itemsWithTime[nearest].time - t)
+                ) {
+                    nearest++;
+                }
+
+                if (nearest < itemsWithTime.length && Math.abs(itemsWithTime[nearest].time - t) <= INTERVAL / 2) {
+                    foundItem = itemsWithTime[nearest];
                 }
 
                 if (foundItem) {

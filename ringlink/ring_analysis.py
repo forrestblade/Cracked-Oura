@@ -29,8 +29,8 @@ GPL-3.0 (derives from open_ring-vendored decoders; see openring/NOTICE.md).
 from __future__ import annotations
 
 import json
+import math
 import statistics as st
-import uuid
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -120,7 +120,8 @@ def detect_sessions(records: list[dict]) -> list[dict]:
     periods = sorted((r for r in records
                       if r["type"] == 0x6A and r.get("utc_ms")),
                      key=lambda r: r["utc_ms"])
-    sessions, cur = [], []
+    sessions: list[list[dict]] = []
+    cur: list[dict] = []
     for r in periods:
         if cur and r["utc_ms"] - cur[-1]["utc_ms"] > SESSION_GAP_S * 1000:
             sessions.append(cur)
@@ -142,7 +143,9 @@ def detect_sessions(records: list[dict]) -> list[dict]:
     out = []
     for sess in sessions:
         start = sess[0]["utc_ms"]
-        end = sess[-1]["utc_ms"]
+        # A frame stands for the epoch that starts at its time, so the
+        # session ends one epoch after the last frame, not at it.
+        end = sess[-1]["utc_ms"] + EPOCH_S * 1000
         if end - start < MIN_SESSION_S * 1000:
             continue
         for w0, w1 in windows:  # widen to the ring's own window when overlapping
@@ -152,10 +155,16 @@ def detect_sessions(records: list[dict]) -> list[dict]:
     return out
 
 
+def _n_epochs(sess: dict) -> int:
+    """30 s epochs in a session, rounded: a night is rarely a whole number
+    of 30 s (ring times are clamped, 0x76 windows widen it)."""
+    return max(1, int(round((sess["end_ms"] - sess["start_ms"]) / 1000 / EPOCH_S)))
+
+
 def stage_session(sess: dict) -> dict:
     """30 s grid from bedtime start->end; stage each epoch; gaps = awake."""
-    start, end = sess["start_ms"], sess["end_ms"]
-    n_epochs = max(1, int(round((end - start) / 1000 / EPOCH_S)))
+    start = sess["start_ms"]
+    n_epochs = _n_epochs(sess)
     grid: list[dict | None] = [None] * n_epochs
     for r in sess["periods"]:
         i = int((r["utc_ms"] - start) / 1000 / EPOCH_S)
@@ -199,17 +208,22 @@ def stage_session(sess: dict) -> dict:
 
 def session_vitals(sess: dict, records: list[dict]) -> dict:
     start, end = sess["start_ms"], sess["end_ms"]
-    n_buckets = max(1, int((end - start) / 300_000) + 1)
+    # One bucket per 10 staged epochs, exactly as many as the 5-minute
+    # stages. Counting from the milliseconds added a sliver bucket after
+    # the last stage when the night was not a whole number of 30 s.
+    n_buckets = math.ceil(_n_epochs(sess) / 10)
     hr_b: list[list] = [[] for _ in range(n_buckets)]
     rm_b: list[list] = [[] for _ in range(n_buckets)]
 
     for r in records:
         u = r.get("utc_ms")
-        if u is None or not (start <= u <= end):
+        if u is None or not (start <= u < end):
             continue
         if r["type"] == 0x60:                       # IBI stream -> HR + RMSSD
             ibis = [v for v in r["data"]["ibi_ms"] if 300 <= v <= 1800]
             b = int((u - start) / 300_000)
+            if b >= n_buckets:                      # after the last epoch
+                continue
             if len(ibis) >= 2:
                 diffs = [b1 - b0 for b0, b1 in zip(ibis, ibis[1:])
                          if abs(b1 - b0) < 200]
@@ -317,7 +331,6 @@ def summarize_session(sess: dict, staging: dict, vitals: dict,
 def sleep_score(s: dict, profile: dict, baselines: dict) -> tuple[int, dict]:
     need_h = profile.get("sleep_need_h", 8.0)
     total_h = s["total_sleep_duration"] / 3600
-    tib_h = s["time_in_bed"] / 3600
     deep_pct = 100 * s["deep_sleep_duration"] / max(1, s["total_sleep_duration"])
     rem_pct = 100 * s["rem_sleep_duration"] / max(1, s["total_sleep_duration"])
     awake_frac = s["awake_time"] / max(1, s["time_in_bed"])

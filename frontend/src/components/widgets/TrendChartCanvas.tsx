@@ -9,10 +9,12 @@ import {
     Filler,
     Legend,
     type ChartOptions,
+    type Plugin,
     type ScriptableContext
 } from 'chart.js';
 import { Line } from 'react-chartjs-2';
 import { useTheme } from '@/components/theme-provider';
+import { tickLabel, tooltipTitle } from '@/lib/chart-labels';
 
 // Register ChartJS components
 ChartJS.register(
@@ -27,7 +29,7 @@ ChartJS.register(
 );
 
 interface TrendChartCanvasProps {
-    data: any[];
+    data: Record<string, unknown>[];
     dataKey?: string;
     dataKeys?: string[];
     title: string;
@@ -108,26 +110,7 @@ export function TrendChartCanvas({ data, dataKey, dataKeys, title, color, showPo
                 padding: 10,
                 displayColors: true,
                 callbacks: {
-                    title: (tooltipItems) => {
-                        const label = tooltipItems[0].label;
-                        if (!label) return '';
-
-                        // Intraday
-                        if (label.includes('T')) {
-                            const date = new Date(label);
-                            const day = date.getDate().toString().padStart(2, '0');
-                            const month = (date.getMonth() + 1).toString().padStart(2, '0');
-                            const year = date.getFullYear();
-                            const time = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-                            return `${month}/${day}/${year} ${time}`;
-                        }
-
-                        // Daily
-                        const [y, m, d] = label.split('-').map(Number);
-                        const day = d.toString().padStart(2, '0');
-                        const month = m.toString().padStart(2, '0');
-                        return `${day}.${month}.${y}`;
-                    },
+                    title: (tooltipItems) => tooltipTitle(tooltipItems[0].label ?? ''),
                     label: (context) => {
                         let label = context.dataset.label || '';
                         if (label) {
@@ -156,30 +139,7 @@ export function TrendChartCanvas({ data, dataKey, dataKeys, title, color, showPo
                     autoSkip: true,
                     maxTicksLimit: 12, // More frequent labels
                     callback: function (val) {
-                        const label = this.getLabelForValue(val as number);
-                        if (!label) return '';
-
-                        // Intraday
-                        if (label.includes('T')) {
-                            const date = new Date(label);
-                            return date.toLocaleString('en-US', {
-                                month: 'short',
-                                day: 'numeric',
-                                hour: 'numeric',
-                                minute: '2-digit',
-                                hour12: true
-                            });
-                        }
-
-                        // Daily
-                        const parts = label.split('-');
-                        if (parts.length === 3) {
-                            const [y, m, d] = parts.map(Number);
-                            const date = new Date(y, m - 1, d);
-                            return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                        }
-
-                        return label;
+                        return tickLabel(this.getLabelForValue(val as number) ?? '');
                     }
                 },
                 border: {
@@ -207,12 +167,14 @@ export function TrendChartCanvas({ data, dataKey, dataKeys, title, color, showPo
     };
 
     // Custom plugin to draw vertical line on hover
-    const verticalLinePlugin = {
+    const verticalLinePlugin: Plugin<'line'> = {
         id: 'verticalLine',
-        afterDraw: (chart: any) => {
-            if (chart.tooltip?._active?.length) {
+        afterDraw: (chart) => {
+            // getActiveElements() returns the same list as the private _active.
+            const active = chart.tooltip?.getActiveElements() ?? [];
+            if (active.length) {
                 const ctx = chart.ctx;
-                const x = chart.tooltip._active[0].element.x;
+                const x = active[0].element.x;
                 const topY = chart.scales.y.top;
                 const bottomY = chart.scales.y.bottom;
 

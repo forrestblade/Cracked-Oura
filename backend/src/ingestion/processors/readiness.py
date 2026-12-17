@@ -1,6 +1,6 @@
 import pandas as pd
-import uuid
 import logging
+from typing import Sequence
 from backend.src.models import Readiness, Resilience
 from backend.src.ingestion.base import IngestionBase
 
@@ -8,26 +8,25 @@ logger = logging.getLogger("ReadinessProcessor")
 
 
 class ReadinessProcessor(IngestionBase):
-    def process_readiness(self, df: pd.DataFrame):
+    def process_readiness(self, df: pd.DataFrame, keep: Sequence[str] = ()):
+        """Upserts df's rows on day. A stored day keeps its keep columns:
+        those of a merged file this import gave no rows."""
         # Deduplicate by day to avoid unique constraint errors
         if "day" in df.columns:
             df = df.drop_duplicates(subset=["day"], keep="last")
 
         records = []
-        for _, row in df.iterrows():
-            day_val = self._parse_date(row.get("day"))
+        days = self._date_values(df, "day")
+        for row, day_val in zip(self._rows(df), days):
             if not day_val:
+                self._skip()
                 continue
 
             contributors = self._parse_json_col(row.get("contributors")) or {}
 
-            # Robust ID generation
-            id_val = row.get("id")
-            if pd.isna(id_val) or str(id_val).lower() == "nan":
-                id_val = str(uuid.uuid4())
-
-            rec = Readiness(
-                id=str(id_val),
+            rec = self._record(
+                Readiness,
+                id=self._row_id(row),
                 day=day_val,
                 score=self._parse_int(row.get("score")),
                 temperature_deviation=self._parse_float(
@@ -44,20 +43,22 @@ class ReadinessProcessor(IngestionBase):
             )
             records.append(rec)
 
-        self._upsert(Readiness, records, ["day"])
+        self._upsert(Readiness, records, ["day"], keep=keep)
 
     def process_resilience(self, df: pd.DataFrame):
         records = []
-        for _, row in df.iterrows():
+        days = self._date_values(df, "day")
+        for row, day_val in zip(self._rows(df), days):
             try:
-                day_val = self._parse_date(row.get("day"))
                 if not day_val:
+                    self._skip()
                     continue
 
                 contributors = self._parse_json_col(row.get("contributors"))
 
-                rec = Resilience(
-                    id=str(row.get("id")) if row.get("id") else str(uuid.uuid4()),
+                rec = self._record(
+                    Resilience,
+                    id=self._row_id(row),
                     day=day_val,
                     level=row.get("level"),
                     # Flattened contributors
@@ -82,6 +83,7 @@ class ReadinessProcessor(IngestionBase):
                 records.append(rec)
             except Exception as e:
                 logger.error(f"Error parsing daily_resilience row: {e}")
+                self._skip()
                 continue
 
         self._upsert(Resilience, records, ["day"])

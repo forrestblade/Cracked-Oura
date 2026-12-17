@@ -4,8 +4,10 @@ Replaces the previous LangChain + Ollama SQL agent with a direct Anthropic
 Messages API tool-use loop:
   - auth: Bearer token from claude_auth (Claude Code-style OAuth, PKCE)
   - one read-only `sql_query` tool over the local SQLite health DB
-  - thoughts are reported in the same shape the frontend already renders
-    ({step, type: tool_call|tool_result, tool, params, content})
+  - thoughts are reported as {step, type: tool_call|tool_result, tool,
+    params, content}; a tool call is tool "sql_query" with params
+    {"query": ...}, which frontend/src/lib/thoughts.ts reads for the SQL
+    preview (contract: frontend/tests/fixtures/analyst-thoughts.json)
 """
 
 import json
@@ -46,6 +48,15 @@ SQL_TOOL = {
         "required": ["query"],
     },
 }
+
+
+def _sql_ok(out: str) -> bool:
+    """False when _run_sql refused the query or SQLite failed on it, so the
+    SQL preview does not call it executed."""
+    try:
+        return "error" not in json.loads(out)
+    except (ValueError, TypeError):
+        return True  # not _run_sql's JSON; nothing says it failed
 
 
 class DataAnalyst:
@@ -172,7 +183,8 @@ Rules:
     # -- Agent loop ----------------------------------------------------------
 
     def chat(self, history: List[Dict[str, str]]) -> Dict[str, Any]:
-        messages = [
+        # Content starts as text; tool turns append lists of blocks.
+        messages: List[Dict[str, Any]] = [
             {"role": m["role"], "content": m["content"]}
             for m in history
             if m.get("role") in ("user", "assistant") and m.get("content")
@@ -201,15 +213,20 @@ Rules:
                         {
                             "step": step,
                             "type": "tool_call",
-                            "tool": "sql_query",
-                            "params": query,
+                            "tool": SQL_TOOL["name"],
+                            "params": {"query": query},
                             "content": f"SQL: {query}",
                         }
                     )
                     out = self._run_sql(query)
                     step += 1
                     thoughts.append(
-                        {"step": step, "type": "tool_result", "content": out[:2000]}
+                        {
+                            "step": step,
+                            "type": "tool_result",
+                            "ok": _sql_ok(out),
+                            "content": out[:2000],
+                        }
                     )
                     results.append(
                         {

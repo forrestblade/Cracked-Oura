@@ -15,16 +15,16 @@ class ActivityProcessor(IngestionBase):
             df = df.drop_duplicates(subset=["day"], keep="last")
 
         records = []
-        for index, row in df.iterrows():
-            day_val = self._parse_date(row.get("day"))
-
+        days = self._date_values(df, "day")
+        stamps = self._datetime_values(df, "timestamp")
+        for index, row, day_val, ts in zip(df.index, self._rows(df), days, stamps):
             # Fallback for when day might be missing but timestamp exists
             if not day_val and row.get("timestamp"):
-                ts = self._parse_datetime(row.get("timestamp"))
                 if ts:
                     day_val = ts.date()
 
             if not day_val:
+                self._skip()
                 continue
 
             try:
@@ -33,8 +33,9 @@ class ActivityProcessor(IngestionBase):
                 # Start time for daily sequences is midnight
                 day_start = datetime.combine(day_val, datetime.min.time())
 
-                rec = Activity(
-                    id=str(row.get("id")) if row.get("id") else str(uuid.uuid4()),
+                rec = self._record(
+                    Activity,
+                    id=self._row_id(row),
                     day=day_val,
                     score=self._parse_int(row.get("score")),
                     steps=self._parse_int(row.get("steps")),
@@ -81,9 +82,13 @@ class ActivityProcessor(IngestionBase):
                 records.append(rec)
             except Exception as e:
                 logger.error(f"Error processing activity row {index}: {e}")
+                self._skip()
                 continue
 
-        self._upsert(Activity, records, ["day"])
+        # stress comes from daytimestress.csv, which process_stress merges
+        # in after this: a stored day keeps its readings, so a
+        # daytimestress.csv that fails or is missing blanks none of them.
+        self._upsert(Activity, records, ["day"], keep=["stress"])
 
     def process_workout(self, file_path: str):
         df = self._read_csv_robust(file_path)
@@ -91,13 +96,23 @@ class ActivityProcessor(IngestionBase):
             return
 
         records = []
-        for _, row in df.iterrows():
+        for row, day, start, end in zip(
+            self._rows(df),
+            self._date_values(df, "day"),
+            self._datetime_values(df, "start_datetime"),
+            self._datetime_values(df, "end_datetime"),
+        ):
             try:
-                workout = Workout(
-                    id=str(row.get("id", uuid.uuid4())),
-                    day=self._parse_date(row.get("day")),
-                    start_time=self._parse_datetime(row.get("start_datetime")),
-                    end_time=self._parse_datetime(row.get("end_datetime")),
+                day = day or self._day_of(start)
+                if day is None:
+                    self._skip()
+                    continue
+                workout = self._record(
+                    Workout,
+                    id=self._row_id(row),
+                    day=day,
+                    start_time=start,
+                    end_time=end,
                     activity=row.get("activity"),
                     calories=self._parse_float(row.get("calories")),
                     distance=self._parse_float(row.get("distance")),
@@ -108,6 +123,7 @@ class ActivityProcessor(IngestionBase):
                 records.append(workout)
             except Exception as e:
                 logger.error(f"Error parsing workout row: {e}")
+                self._skip()
                 continue
 
         self._upsert(Workout, records, ["id"])
@@ -118,43 +134,73 @@ class ActivityProcessor(IngestionBase):
             return
 
         records = []
-        for _, row in df.iterrows():
+        for row, day, start, end in zip(
+            self._rows(df),
+            self._date_values(df, "day"),
+            self._datetime_values(df, "start_datetime"),
+            self._datetime_values(df, "end_datetime"),
+        ):
             try:
-                session = Meditation(
-                    id=str(row.get("id", uuid.uuid4())),
-                    day=self._parse_date(row.get("day")),
-                    start_time=self._parse_datetime(row.get("start_datetime")),
-                    end_time=self._parse_datetime(row.get("end_datetime")),
+                day = day or self._day_of(start)
+                if day is None:
+                    self._skip()
+                    continue
+                session = self._record(
+                    Meditation,
+                    id=self._row_id(row),
+                    day=day,
+                    start_time=start,
+                    end_time=end,
                     type=row.get("type"),
                     mood=row.get("mood"),
                 )
                 records.append(session)
             except Exception as e:
                 logger.error(f"Error parsing session row: {e}")
+                self._skip()
                 continue
 
         self._upsert(Meditation, records, ["id"])
+
+    def _day_of(self, start):
+        """The day of a workout or session with a blank day column: the
+        date of its start in the start's own UTC offset, the wearer's
+        local date. day is NOT NULL, so a row with neither is left out."""
+        return start.date() if start else None
 
     def process_stress(self, df: pd.DataFrame):
         """Merges daytime stress data into the Activity table."""
         logger.info(f"Merging {len(df)} stress records into Activity...")
 
-        df["timestamp"] = pd.to_datetime(df["timestamp"])
-        df["day"] = df["timestamp"].dt.date
+        # Not pd.to_datetime on the column: it raised on mixed UTC offsets (a
+        # file spanning a DST change) and on one bad value.
+        df = df.copy()
+        df["timestamp"] = pd.Series(
+            self._datetime_values(df, "timestamp"), index=df.index, dtype=object
+        )
+        kept = df["timestamp"].notna()
+        self._skip(int((~kept).sum()))
+        df = df[kept]
+        if df.empty:
+            return
+        df["day"] = df["timestamp"].map(lambda ts: ts.date())
 
         grouped = df.groupby("day")
 
         for day, group in grouped:
             # Convert group to list of dicts for the JSON column
-            stress_list = []
-            for _, row in group.iterrows():
-                stress_list.append(
-                    {
-                        "timestamp": row["timestamp"].isoformat(),
-                        "stress": self._parse_int(row.get("stress_value")),
-                        "recovery": self._parse_int(row.get("recovery_value")),
-                    }
+            stress_list = [
+                {
+                    "timestamp": ts.isoformat(),
+                    "stress": self._parse_int(stress),
+                    "recovery": self._parse_int(recovery),
+                }
+                for ts, stress, recovery in zip(
+                    group["timestamp"].tolist(),
+                    self._column(group, "stress_value"),
+                    self._column(group, "recovery_value"),
                 )
+            ]
 
             # Upsert specifically into Activity
             # Note: We query directly to update just this column to avoid wiping others
@@ -173,3 +219,4 @@ class ActivityProcessor(IngestionBase):
         except Exception as e:
             self.session.rollback()
             logger.error(f"Error merging stress data: {e}")
+            raise

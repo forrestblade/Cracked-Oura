@@ -1,0 +1,8 @@
+# ringlink/venv310: the BLE client, daemon and one-shot sync.
+# pc-ble-driver-py 0.17.0 has wheels for Python 3.7 to 3.10 only
+# (Windows, x86_64 macOS and x86_64 Linux), hence a separate Python 3.10
+# venv next to the backend's 3.13 one. Its wheel also carries the dongle
+# firmware, pc_ble_driver_py/hex/sd_api_v5/connectivity_4.1.4_usb_with_s132_5.1.0_dfu_pkg.zip.
+pc-ble-driver-py==0.17.0
+cryptography
+pyserial

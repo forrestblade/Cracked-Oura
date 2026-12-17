@@ -1,11 +1,30 @@
 import { useState, useEffect } from 'react';
 
 import { api } from '@/lib/api';
+import { loadDay, type ScoreHistory } from '@/lib/data-loads';
 import { useRefreshTick } from './useRefreshTick';
+
+// Contributor scores keyed by name, as Oura reports them.
+type Contributors = Record<string, number | null>;
+
+// The day dump from /api/days/{date}: one entry per Oura table. Only the
+// fields this hook reads are named; the rest pass through untouched.
+interface DayDump {
+    sleep_sessions?: { total_sleep_duration?: number | null }[];
+    readiness?: Record<string, unknown> | null;
+    activity?: ({ steps?: number | null } & Record<string, unknown>) | null;
+    sleep?: ({
+        total_sleep_duration?: number | null;
+        average_spo2?: unknown;
+        breathing_disturbance_index?: unknown;
+    } & Record<string, unknown>) | null;
+    resilience?: unknown;
+    [key: string]: unknown;
+}
 
 export interface DailyScore {
     score: number;
-    contributors: any;
+    contributors: Contributors;
     activity_balance?: number;
     body_temperature?: number;
     hrv_balance?: number;
@@ -26,58 +45,31 @@ export interface SleepSession {
     light_sleep_duration: number;
     awake_time: number;
     start_time: string;
-    hr_data: any;
-    hrv_data: any;
+    hr_data: unknown;
+    hrv_data: unknown;
     type?: string;
 }
 
 export interface ResilienceData {
     day: string;
     level: string;
-    contributors: any;
+    contributors: Contributors;
     sleep_recovery?: number;
     daytime_recovery?: number;
     stress?: number;
 }
 
 export const useOuraData = (date: string) => {
-    const [data, setData] = useState<any>(null);
-    const [history, setHistory] = useState<{ sleep: any[], activity: any[], readiness: any[] }>({ sleep: [], activity: [], readiness: [] });
+    const [data, setData] = useState<DayDump | null>(null);
+    const [history, setHistory] = useState<ScoreHistory>({ sleep: [], activity: [], readiness: [] });
     const tick = useRefreshTick();
 
     useEffect(() => {
         if (!date) return;
-
-        // Fetch full daily dump with retry
-        let attempts = 0;
-        const maxAttempts = 10;
-
-        const fetchData = () => {
-            api.getDailyData(date)
-                .then(data => setData(data))
-                .catch(() => {
-                    attempts++;
-                    if (attempts < maxAttempts) {
-                        setTimeout(fetchData, 1000);
-                    }
-                });
-        };
-        fetchData();
-
-        // Fetch history for heatmaps (last 365 days)
-        const oneYearAgo = new Date(new Date(date).setDate(new Date(date).getDate() - 365)).toISOString().split('T')[0];
-        Promise.all([
-            api.getQuery('sleep.score', oneYearAgo, date),
-            api.getQuery('activity.score', oneYearAgo, date),
-            api.getQuery('readiness.score', oneYearAgo, date)
-        ]).then(([sleepData, activityData, readinessData]) => {
-            setHistory({
-                sleep: sleepData,
-                activity: activityData,
-                readiness: readinessData
-            });
-        }).catch(err => console.error("Error fetching history:", err));
-
+        return loadDay(date, api, {
+            day: (dump) => setData(dump as DayDump),
+            history: setHistory,
+        });
     }, [date, tick]);
 
 
@@ -86,7 +78,7 @@ export const useOuraData = (date: string) => {
         // Pass through the raw data structure but add formatted helpers where needed
         ...data,
         // Adapter: Find primary sleep session (longest one) for widgets expecting singular 'sleep_session'
-        sleep_session: data?.sleep_sessions?.reduce((longest: any, current: any) => {
+        sleep_session: data?.sleep_sessions?.reduce<NonNullable<DayDump['sleep_sessions']>[number] | null>((longest, current) => {
             if (!longest) return current;
             return (current.total_sleep_duration || 0) > (longest.total_sleep_duration || 0) ? current : longest;
         }, null),

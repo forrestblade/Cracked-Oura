@@ -12,7 +12,7 @@ from datetime import date, datetime
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from sqlalchemy import select, func
+from sqlalchemy import JSON, select, func
 
 # Constants and Configuration
 from ..config import config_manager
@@ -34,6 +34,7 @@ from ..models import (
 )
 from .schemas import DayDataResponse
 from ..ingestion import OuraParser
+from ..ingestion.manager import IngestionError, brief
 from ..llm import DataAnalyst
 
 # Logging
@@ -113,9 +114,9 @@ async def get_dashboard_config():
 async def save_dashboard_config(request: DashboardConfigRequest):
     """Saves the dashboard configuration."""
     try:
-        update_data = {}
+        update_data: dict[str, Any] = {}
         if request.dashboards is not None:
-            update_data["dashboards"] = [d.dict() for d in request.dashboards]
+            update_data["dashboards"] = [d.model_dump() for d in request.dashboards]
         if request.activeDashboardId is not None:
             update_data["activeDashboardId"] = request.activeDashboardId
 
@@ -276,16 +277,31 @@ def query_data(
 
         # Construct Value Expression
         if json_key:
+            if not isinstance(model.__table__.columns[field].type, JSON):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{domain}.{field} holds no JSON, so it has no key {json_key}",
+                )
             # Extract value from JSON column
             value_expr = func.json_extract(column, f"$.{json_key}")
         else:
             value_expr = column
 
-        # Determine Date Column (Day vs Timestamp)
-        if domain in ["heart_rate", "temperature", "ring_battery"]:
-            date_col = model.timestamp
-        else:
-            date_col = model.day if hasattr(model, "day") else model.timestamp
+        # Date column: `day` for daily rows, `timestamp` for samples, the
+        # start time for tags. Ring configuration has no time axis: its rows
+        # come back with date None and the date filters do not apply.
+        # getattr: the models share no base class that declares these.
+        date_attr = next(
+            (c for c in ("day", "timestamp", "start_time")
+             if c in model.__table__.columns),
+            None,
+        )
+        if date_attr is None:
+            rows = db.execute(
+                select(value_expr).order_by(*model.__table__.primary_key)
+            ).all()
+            return [{"date": None, "value": row[0]} for row in rows]
+        date_col = getattr(model, date_attr)
 
         query = select(date_col, value_expr).order_by(date_col)
 
@@ -411,20 +427,31 @@ async def ingest_zip(file: UploadFile = File(...), db: Session = Depends(get_db)
     Endpoint for uploading and ingesting an Oura export ZIP file manually.
     """
     parser = OuraParser(db)
+    tmp_path = None
     try:
         with tempfile.NamedTemporaryFile(delete=False, suffix=".zip") as tmp_file:
-            shutil.copyfileobj(file.file, tmp_file)
             tmp_path = tmp_file.name
+            shutil.copyfileobj(file.file, tmp_file)
 
         logger.info(f"Received ZIP file, saved to {tmp_path}")
 
         parser.parse_zip(tmp_path)
-        os.remove(tmp_path)
 
-        return {"message": "Ingestion successful"}
+        # File name -> rows left out (a required value blank or unreadable).
+        return {"message": "Ingestion successful", "skipped_rows": parser.skipped}
     except Exception as e:
-        logger.error(f"Ingestion error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        # IngestionError cuts each file's error short itself; anything else
+        # is cut here. Neither carries the bytes of the file.
+        detail = str(e) if isinstance(e, IngestionError) else brief(e)
+        logger.error(f"Ingestion error: {detail}")
+        raise HTTPException(status_code=500, detail=detail)
+    finally:
+        # The upload is a copy of the user's health data; never leave it.
+        if tmp_path:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 # -----------------------------------------------------------------------------
