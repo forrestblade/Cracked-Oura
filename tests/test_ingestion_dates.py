@@ -127,6 +127,49 @@ def test_a_nan_text_is_a_blank_time_not_nat(base, text):
     assert base._date_values(df, "t")[0] is None
 
 
+# pandas 3 reads these as years -4, 0 and -1, which Python's date and
+# datetime cannot hold: .date() and .to_pydatetime() raised, and the one
+# cell failed the whole file. pandas 2 does not parse them at all.
+OUT_OF_RANGE = ["-4", "0000-01-01", "-0001-01-01", "0000-01-01T00:00:00",
+                "-0004-06-01T10:00:00+02:00"]
+
+
+@pytest.mark.parametrize("text", OUT_OF_RANGE)
+def test_a_year_python_cannot_hold_does_not_raise(base, text):
+    base._parse_datetime(text)
+    base._parse_date(text)
+    df = pd.DataFrame({"t": pd.Series([text, "2026-01-02T03:04:05"], dtype=object)})
+    times = base._datetime_values(df, "t")
+    assert same(times[0], base._parse_datetime(text))
+    assert times[1] == datetime(2026, 1, 2, 3, 4, 5)
+    days = base._date_values(df, "t")
+    assert days[0] == base._parse_date(text)
+    assert days[1] == date(2026, 1, 2)
+
+
+def test_a_workout_with_an_out_of_range_day_goes_in(tmp_path):
+    """The day "-4" is unreadable: the workout takes its start date, like
+    a blank day, and the rows beside it still go in."""
+    (tmp_path / "workout.csv").write_text(
+        "id;activity;day;start_datetime;end_datetime\n"
+        "W1;run;-4;2026-01-01T07:00:00;2026-01-01T08:00:00\n"
+        "W2;walk;2026-01-02;2026-01-02T07:00:00;0000-01-01T00:00:00\n",
+        encoding="utf-8")
+    engine = create_engine("sqlite://")
+    models.Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine)()
+    try:
+        parser = OuraParser(session)
+        parser.parse_directory(str(tmp_path))
+        got = {w.id: (w.day, w.end_time) for w in
+               session.execute(select(models.Workout)).scalars().all()}
+        assert got == {"W1": (date(2026, 1, 1), datetime(2026, 1, 1, 8)),
+                       "W2": (date(2026, 1, 2), None)}
+        assert parser.skipped == {}
+    finally:
+        session.close()
+
+
 def test_a_session_with_a_nan_end_goes_in(tmp_path):
     (tmp_path / "session.csv").write_text(
         "id;day;start_datetime;end_datetime;type\n"

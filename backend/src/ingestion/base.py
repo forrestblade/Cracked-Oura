@@ -36,6 +36,28 @@ def _offset_of(key: str) -> Optional[timedelta]:
 _ROW_NONE = pd.Series(np.array(["a", None], dtype=object)).tolist()[1]
 
 
+def _as_date(ts) -> Optional[date]:
+    """ts.date(), or None for NaT and for a year Python's date cannot hold
+    (pandas 3 reads "-4" and "0000-01-01" as years -4 and 0)."""
+    if pd.isna(ts):
+        return None
+    try:
+        return ts.date()
+    except (ValueError, NotImplementedError, OverflowError):
+        return None
+
+
+def _as_datetime(ts) -> Optional[datetime]:
+    """ts.to_pydatetime(), or None for NaT and for a year Python's datetime
+    cannot hold."""
+    if pd.isna(ts):
+        return None
+    try:
+        return ts.to_pydatetime()
+    except (ValueError, NotImplementedError, OverflowError):
+        return None
+
+
 class _Row(dict):
     """One row as DataFrame.iterrows gives it, without building a Series:
     get and [] by column, tolist() in column order."""
@@ -304,7 +326,7 @@ class IngestionBase:
         except Exception:
             return None
         # "nan" and "NaT" parse as NaT, which no DateTime column can store.
-        return None if pd.isna(ts) else ts.to_pydatetime()
+        return _as_datetime(ts)
 
     def _parse_date(self, val):
         if pd.isna(val) or val == "":
@@ -317,7 +339,7 @@ class IngestionBase:
             ts = pd.to_datetime(val)
         except Exception:
             return None
-        return None if pd.isna(ts) else ts.date()
+        return _as_date(ts)
 
     # Column versions of _parse_date and _parse_datetime. pd.to_datetime per
     # value costs up to a millisecond (with format guessing), so a long
@@ -335,10 +357,11 @@ class IngestionBase:
             dtype=object,
         )
         parsed = pd.to_datetime(text, format="%Y-%m-%d", errors="coerce")
-        return [
-            self._parse_date(v) if pd.isna(ts) else ts.date()
-            for v, ts in zip(values, parsed)
-        ]
+        out = []
+        for v, ts in zip(values, parsed):
+            day = _as_date(ts)
+            out.append(self._parse_date(v) if day is None else day)
+        return out
 
     def _datetime_values(
         self, df: pd.DataFrame, col: str
@@ -380,10 +403,11 @@ class IngestionBase:
                 # pandas 2 put the first value's offset on the values after
                 # it, so a missed offset ("-05", "+02:00 ") reached the
                 # naive ones.
-                if pd.isna(ts) or ts.utcoffset() != offset:
+                value = _as_datetime(ts)
+                if value is None or value.utcoffset() != offset:
                     rest.append(i)
                 else:
-                    out[i] = ts.to_pydatetime()
+                    out[i] = value
         for i in rest:
             out[i] = self._parse_datetime(values[i])
         return out
