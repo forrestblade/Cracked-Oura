@@ -10,21 +10,20 @@ logger = logging.getLogger("ActivityProcessor")
 
 class ActivityProcessor(IngestionBase):
     def process_activity(self, df: pd.DataFrame):
-        # Deduplicate by day
-        if "day" in df.columns:
-            df = df.drop_duplicates(subset=["day"], keep="last")
-
         records = []
         days = self._date_values(df, "day")
         stamps = self._datetime_values(df, "timestamp")
-        for index, row, day_val, ts in zip(df.index, self._rows(df), days, stamps):
-            # Fallback for when day might be missing but timestamp exists
-            if not day_val and row.get("timestamp"):
-                if ts:
-                    day_val = ts.date()
-
+        # Fallback for when day might be missing but timestamp exists
+        days = [d if d or not ts else ts.date() for d, ts in zip(days, stamps)]
+        # A day given twice keeps its last row. On the parsed day, after
+        # the fallback: on the raw text, rows without a day collapsed into
+        # one before they were rescued or counted.
+        last = self._last_of_its_day(days)
+        for index, row, day_val, is_last in zip(df.index, self._rows(df), days, last):
             if not day_val:
                 self._skip()
+                continue
+            if not is_last:
                 continue
 
             try:

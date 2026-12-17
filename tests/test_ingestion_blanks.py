@@ -76,6 +76,35 @@ def test_the_count_is_for_the_last_import_only(session, tmp_path):
     assert parser.skipped == {"heartrate.csv": 1}
 
 
+
+def test_activity_rows_without_a_day_are_each_rescued_or_counted(session, tmp_path):
+    """Rows were de-duplicated on the raw day before a blank day was taken
+    from the timestamp or the row was left out, so blank-day rows collapsed
+    into the last one: the others were neither stored nor counted. Now
+    each one is rescued or counted, and a day given twice keeps its last
+    row."""
+    parser = ingest(session, tmp_path, {
+        "dailyactivity.csv": "id;day;timestamp;score\n"
+                             "a1;2026-01-01;;70\n"
+                             "a2;;2026-01-02T08:00:00+00:00;71\n"
+                             "a3;;2026-01-03T08:00:00+00:00;72\n"
+                             "a4;;;73\n"
+                             "a5;;2026-01-01T09:00:00+00:00;74\n"})
+    got = {r.day: (r.id, r.score) for r in rows(session, models.Activity)}
+    assert got == {date(2026, 1, 1): ("a5", 74), date(2026, 1, 2): ("a2", 71),
+                   date(2026, 1, 3): ("a3", 72)}
+    assert parser.skipped == {"dailyactivity.csv": 1}
+
+
+@pytest.mark.parametrize("name", ["dailyreadiness.csv", "dailystress.csv"])
+def test_readiness_rows_without_a_day_are_each_counted(session, tmp_path, name):
+    parser = ingest(session, tmp_path, {
+        name: "id;day;score;stress_high\nr1;2026-01-01;80;1\nr2;;81;2\nr3;;82;3\n"
+              "r4;2026-01-01;83;4\n"})
+    assert [(r.id, r.day) for r in rows(session, models.Readiness)] == [
+        ("r4", date(2026, 1, 1))]
+    assert parser.skipped == {name: 2}
+
 # --- heartrate.csv: source ---------------------------------------------------------
 
 def test_heart_rate_without_a_source_keeps_the_beat(session, tmp_path):

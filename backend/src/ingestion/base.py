@@ -373,6 +373,14 @@ class IngestionBase:
     # column at a time and hand anything that does not parse to the
     # per-value parser, so every result is the one it would give.
 
+    @staticmethod
+    def _last_of_its_day(days: Sequence[Optional[date]]) -> List[bool]:
+        """For each row, whether it is the last one of its parsed day: the
+        one a day given twice keeps. A row without a day is True, so it is
+        still skipped and counted, never dropped quietly."""
+        last = {d: i for i, d in enumerate(days) if d}
+        return [not d or last[d] == i for i, d in enumerate(days)]
+
     def _date_values(self, df: pd.DataFrame, col: str) -> List[Optional[date]]:
         """_parse_date of each value of df[col], in row order."""
         if col not in df.columns:

@@ -11,15 +11,16 @@ class ReadinessProcessor(IngestionBase):
     def process_readiness(self, df: pd.DataFrame, keep: Sequence[str] = ()):
         """Upserts df's rows on day. A stored day keeps its keep columns:
         those of a merged file this import gave no rows."""
-        # Deduplicate by day to avoid unique constraint errors
-        if "day" in df.columns:
-            df = df.drop_duplicates(subset=["day"], keep="last")
-
         records = []
         days = self._date_values(df, "day")
-        for row, day_val in zip(self._rows(df), days):
+        # A day given twice keeps its last row, on the parsed day: on the
+        # raw text, rows without a day collapsed into one uncounted.
+        last = self._last_of_its_day(days)
+        for row, day_val, is_last in zip(self._rows(df), days, last):
             if not day_val:
                 self._skip()
+                continue
+            if not is_last:
                 continue
 
             contributors = self._parse_json_col(row.get("contributors")) or {}
