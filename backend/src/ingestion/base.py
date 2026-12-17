@@ -350,12 +350,17 @@ class IngestionBase:
         return out
 
     def _parse_float(self, val):
+        """val as a float, or None when it is blank or not a number. NaN
+        (a row cut short, under pandas 3) is blank too: SQLite stores it
+        as NULL, so it passed every `is None` guard and then failed a NOT
+        NULL column."""
         if val is None or val == "":
             return None
         try:
-            return float(val)
+            f = float(val)
         except (ValueError, TypeError):
             return None
+        return None if f != f else f
 
     def _parse_int(self, val):
         if val is None or val == "":

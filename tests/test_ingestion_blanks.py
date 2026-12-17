@@ -86,3 +86,17 @@ def test_heart_rate_without_a_source_keeps_the_beat(session, tmp_path):
     got = {(r.bpm, r.source) for r in rows(session, models.HeartRate)}
     assert got == {(60, "awake"), (61, ""), (62, "")}
     assert parser.skipped == {}
+
+
+# --- temperature.csv: skin_temp ------------------------------------------------
+
+def test_a_temperature_row_without_a_reading_is_left_out(session, tmp_path):
+    """Skip: the reading is all the row holds."""
+    parser = ingest(session, tmp_path, {
+        "temperature.csv": "timestamp;skin_temp\n"
+                           f"{stamp(0)};33.1\n"
+                           f"{stamp(5)};\n"            # empty field
+                           f"{stamp(10)}\n"            # row cut short: NaN
+                           f"{stamp(15)};33.4\n"})
+    assert [r.skin_temp for r in rows(session, models.Temperature)] == [33.1, 33.4]
+    assert parser.skipped == {"temperature.csv": 2}

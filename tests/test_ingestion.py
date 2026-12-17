@@ -90,7 +90,7 @@ def test_parse_int(base, val, expected):
 
 @pytest.mark.parametrize("val, expected", [
     ("36.6", 36.6), ("", None), (None, None), ("abc", None), ("7", 7.0),
-    ([1], None),
+    ([1], None), (float("nan"), None), ("nan", None),
 ])
 def test_parse_float(base, val, expected):
     assert base._parse_float(val) == expected
