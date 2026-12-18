@@ -119,6 +119,54 @@ def test_read_right_aligned_rows_shorter_than_the_first_are_read_as_before(base,
     assert df["steps"].isna().tolist() == [False, True]
 
 
+def test_read_hands_pandas_rows_of_the_header_length(base, tmp_path, monkeypatch):
+    """A row shorter than the first was left for the DataFrame to pad at the
+    end. pandas 3 warns that a ragged list will raise in pandas 4, which
+    would fail the whole file; the reader pads it itself."""
+    import backend.src.ingestion.base as base_module
+    real = base_module.pd.DataFrame
+    seen = []
+
+    def frame(data=None, *args, columns=None, **kw):
+        if isinstance(data, list) and columns is not None:
+            seen.extend(len(r) for r in data)
+            assert all(len(r) == len(columns) for r in data), [len(r) for r in data]
+        return real(data, *args, columns=columns, **kw)
+
+    monkeypatch.setattr(base_module.pd, "DataFrame", frame)
+    for name, text in [
+        ("dailyactivity.csv", "id;day;score;steps\n2026-01-01;80;100\n2026-01-02;81\n"),
+        ("sleepmodel.csv", "id;day;score;steps\n2026-01-01;80;100\n2026-01-02\n"),
+        ("heartrate.csv", "timestamp;bpm;source\n2026-01-01T00:00:00;60\n"),
+    ]:
+        base._read_csv_robust(str(write(tmp_path / name, text)))
+    assert seen == [4, 4, 4, 4, 3]
+
+
+
+@pytest.mark.parametrize("name", ["dailyactivity.csv", "sleepmodel.csv"])
+def test_read_right_aligned_file_fails_when_most_rows_misfit_a_cut_first_row(
+        base, tmp_path, name):
+    """The shift comes from the first row. When that row is cut short, every
+    normal row is longer than it but shorter than the header and was left
+    out, so the import answered success with nothing stored. When the rows
+    left out outnumber the rows read the file fails, as it did before
+    854a7a9, and the error says why."""
+    normal = "".join(f"2026-01-0{d};8{d};{d}00\n" for d in range(2, 10))
+    p = write(tmp_path / name, "id;contributors;day;score;steps\n2026-01-01;80\n" + normal)
+    with pytest.raises(ValueError, match="8 of 9 rows"):
+        base._read_csv_robust(str(p))
+    assert base.skipped_rows == 0
+
+
+def test_read_right_aligned_file_with_as_many_misfits_as_rows_read_goes_in(base, tmp_path):
+    p = write(tmp_path / "dailyactivity.csv",
+              "id;contributors;day;score;steps\n2026-01-01;80;100\n"
+              "x;2026-01-02;81;200\n")
+    df = base._read_csv_robust(str(p))
+    assert df["day"].tolist() == ["2026-01-01"]
+    assert base.skipped_rows == 1
+
 # --- value parsers -------------------------------------------------------------
 
 @pytest.mark.parametrize("val, expected", [
@@ -812,6 +860,27 @@ def test_the_files_that_are_there_still_update_their_columns(session, tmp_path):
     assert sleep_and_readiness(session) == (
         [(81, "earlier", "ok", None, 4)], [(70, 60, None)], [(78, 6000, STRESS)])
 
+
+
+@pytest.mark.parametrize("with_dailysleep", [True, False])
+def test_a_changed_sleeptime_file_updates_the_stored_days(session, tmp_path, with_dailysleep):
+    """A re-import with a changed sleeptime.csv sets its columns on the days
+    already stored, merged with dailysleep.csv or alone. Marking it as not
+    given would keep the old values (Quinn's surviving mutant, S6)."""
+    for name, text in GOOD_GROUPS.items():
+        write(tmp_path / name, text)
+    OuraParser(session).parse_directory(str(tmp_path))
+    if not with_dailysleep:
+        (tmp_path / "dailysleep.csv").unlink()
+    write(tmp_path / "sleeptime.csv",
+          "id;day;optimal_bedtime;recommendation;status\n"
+          'T;2026-01-01;"{""start_offset"": -3600}";later;bad\n')
+    OuraParser(session).parse_directory(str(tmp_path))
+    session.expire_all()
+    (s,) = rows(session, models.Sleep)
+    assert (s.optimal_bedtime, s.recommendation, s.status) == (
+        {"start_offset": -3600}, "later", "bad")
+    assert (s.score, s.average_spo2) == (80, 97.5)
 
 def test_one_day_given_twice_in_a_lone_partner_file_keeps_the_last_row(session, tmp_path):
     """A day spelled two ways is two rows of the upsert; the later one wins

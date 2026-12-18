@@ -260,9 +260,13 @@ the day of a daily summary (activity falls back to its timestamp), sleep
 session or cardiovascular age, the timestamp of a daytime stress reading,
 and a row that does not parse at all. Oura writes some `dailyactivity.csv`
 and `sleepmodel.csv` files with the first columns missing from every row;
-when the first row is short like that, a later row of the header's length
-is read as it is, and one that is neither as short as the first nor the
-header's length is left out, since which columns it lacks is unknown. A
+when the first row is short like that, every row is read shifted right by
+the columns the first row lacks. A row shorter than the first is read the
+same way, its last columns empty. A row of the header's length is read as
+it is. Any other row (longer than the first but shorter than the header,
+or longer than the header) is left out, since which columns it lacks is
+unknown. When such rows outnumber the rows read, the first row is likely
+cut short and the file fails instead. A
 value a table can do without but cannot read (a number too large for the
 database, a date before year 1) is stored empty and the row goes in. Two blanks get a default instead: a heart-rate
 row without a source is stored with source `""`, and a workout or

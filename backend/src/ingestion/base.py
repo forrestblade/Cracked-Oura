@@ -114,6 +114,7 @@ class IngestionBase:
                 offset = len(header) - len(raw_data_lines[0].split(";"))
 
                 new_rows = []
+                misfits = 0
                 for line in raw_data_lines:
                     line = line.strip()
                     if not line:
@@ -126,16 +127,29 @@ class IngestionBase:
                     # Optional: padded with None here and below.
                     parts: List[Optional[str]] = list(line.split(";"))
                     if len(parts) + offset <= len(header):
-                        # Pad missing start columns with None (a shorter
-                        # row is padded at the end by the DataFrame).
-                        new_rows.append([None] * offset + parts)
+                        # Pad missing start columns with None, and a
+                        # shorter row at the end too: pandas 3 warns a
+                        # ragged list will raise in pandas 4.
+                        tail = len(header) - offset - len(parts)
+                        new_rows.append([None] * offset + parts + [None] * tail)
                     elif len(parts) == len(header):
                         # A whole row: nothing is missing.
                         new_rows.append(parts)
                     else:
                         # Which columns it lacks is not known: shifted,
                         # it raised and failed the whole file.
-                        self._skip()
+                        misfits += 1
+
+                if misfits > len(new_rows):
+                    # The shift is the first row's: a first row cut short
+                    # makes every normal row a misfit. Fail the file, as
+                    # before, rather than store almost nothing.
+                    raise ValueError(
+                        f"{misfits} of {misfits + len(new_rows)} rows do not fit "
+                        f"the first row's {len(header) - offset} of "
+                        f"{len(header)} columns; the first row may be cut short"
+                    )
+                self._skip(misfits)
 
                 df = pd.DataFrame(new_rows, columns=header)
                 self._clean_dataframe(df)
@@ -358,6 +372,14 @@ class IngestionBase:
     # history took seconds per file. These parse the common forms a
     # column at a time and hand anything that does not parse to the
     # per-value parser, so every result is the one it would give.
+
+    @staticmethod
+    def _last_of_its_day(days: Sequence[Optional[date]]) -> List[bool]:
+        """For each row, whether it is the last one of its parsed day: the
+        one a day given twice keeps. A row without a day is True, so it is
+        still skipped and counted, never dropped quietly."""
+        last = {d: i for i, d in enumerate(days) if d}
+        return [not d or last[d] == i for i, d in enumerate(days)]
 
     def _date_values(self, df: pd.DataFrame, col: str) -> List[Optional[date]]:
         """_parse_date of each value of df[col], in row order."""
